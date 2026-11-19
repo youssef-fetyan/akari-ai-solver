@@ -1,0 +1,9 @@
+# Akari Solver - Python 3.10+ required (frozen team-wide, see CONTRACTS.md C1).
+# Everything else used (tkinter, threading, csv, random, time, pathlib) is in the standard library.
+
+# Optional: only needed for plots (benchmark.plot_convergence).
+# Core code and all tests must still work without it.
+matplotlib>=3.7
+
+# Development: running the test suite (python -m pytest).
+pytest>=7.0
