@@ -17,9 +17,6 @@ Planned contents (names only; see CONTRACTS.md C5):
     - SolverConfig
     - SolverResult
     - Status constants: SOLVED, PROVEN_UNSOLVABLE, TIMEOUT, NOT_FOUND
-"""
-
-"""Shared configuration, result, and status types for the Akari solvers.
 
 This module intentionally has no project imports so every solver can depend on it
 without creating circular imports. Coordinates in placements are (row, col).
@@ -41,7 +38,13 @@ VALID_STATUSES = frozenset({
 
 @dataclass
 class SolverConfig:
-   
+    """Flat configuration object shared by all solvers.
+
+    Every solver reads only the fields relevant to it; unused fields are
+    ignored. All rate fields (crossover_rate, mutation_rate, repair_rate) must
+    be in [0.0, 1.0] when provided. Weights must be non-negative.
+    """
+
     time_limit: float
     seed: Optional[int] = None
     record_history: bool = False
@@ -56,7 +59,7 @@ class SolverConfig:
     max_nodes: Optional[int] = None
 
     def __post_init__(self) -> None:
-        if self.time_limit <= 0:
+        if not (self.time_limit > 0):
             raise ValueError("time_limit must be greater than zero")
         if self.population_size is not None and self.population_size < 1:
             raise ValueError("population_size must be at least 1")
@@ -66,6 +69,17 @@ class SolverConfig:
             raise ValueError("max_nodes must be at least 1")
         if len(self.weights) != 3:
             raise ValueError("weights must contain exactly three values")
+        if any(not (w >= 0) for w in self.weights):
+            raise ValueError("weights must all be non-negative")
+        for _name, _val in (
+            ("crossover_rate", self.crossover_rate),
+            ("mutation_rate", self.mutation_rate),
+            ("repair_rate", self.repair_rate),
+        ):
+            if _val is not None and not (0.0 <= _val <= 1.0):
+                raise ValueError(
+                    f"{_name} must be in [0.0, 1.0], got {_val!r}"
+                )
 
 
 @dataclass
@@ -81,9 +95,11 @@ class SolverResult:
     status: str
     placement: set[tuple[int, int]] = field(default_factory=set)
 
-    unlit: int = 0
-    conflicts: int = 0
-    deviation: int = 0
+    # None means "not evaluated" (run_one sets real values, or leaves None
+    # when evaluate() fails, so a failure is never reported as zero errors).
+    unlit: Optional[int] = None
+    conflicts: Optional[int] = None
+    deviation: Optional[int] = None
     weighted_error: Optional[float] = None
 
     elapsed_seconds: float = 0.0

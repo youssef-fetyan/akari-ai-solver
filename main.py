@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Base random seed; run i uses seed + i.")
     parser.add_argument("--time-limit", type=float, default=10.0,
                         help="Time limit in seconds per run.")
-    parser.add_argument("--out", default="benchmark_results.csv",
+    parser.add_argument("--out", default="results/benchmark_results.csv",
                         help="Output CSV path.")
     parser.add_argument("--record-history", action="store_true",
                         help="Ask GA/MA to record convergence history.")
@@ -56,6 +56,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         config = SolverConfig(
             time_limit=args.time_limit,
+            # seed in config acts as a fallback base seed for run_benchmark
+            # when base_seed is not given.  Here we also pass base_seed
+            # explicitly so the CLI --seed flag is always respected.
             seed=args.seed,
             record_history=args.record_history,
             population_size=args.population_size,
@@ -71,7 +74,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             algorithms=args.algorithms,
             config=config,
             runs=args.runs,
-            base_seed=args.seed,
+            base_seed=args.seed,  # explicit: takes priority over config.seed
             output_path=args.out,
         )
         print(f"Benchmark results saved to: {output}")

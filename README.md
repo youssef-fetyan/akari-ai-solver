@@ -8,7 +8,11 @@ A university project comparing three solvers for **Akari (Light Up)** puzzles:
 
 The project includes a Tkinter GUI for solving and editing puzzles, and a batch benchmark runner that writes CSV results for the report.
 
-> **Status: Core Layer complete.** `puzzle_engine.py`, `validator.py`, and `tests/test_engine_validator.py` are implemented and passing. All other Python files (`solver_types.py`, `backtracking.py`, `genetic_algorithm.py`, `memetic_algorithm.py`, `benchmark.py`, `interface.py`, `main.py`, and their test files) remain docstring-only stubs ready for teammates to implement.
+> **Status: Core Layer + Maya's infrastructure complete.**
+> - `puzzle_engine.py`, `validator.py`, and `tests/test_engine_validator.py` — implemented and passing (Fetyan).
+> - `solver_types.py`, `benchmark.py`, `main.py`, and `tests/test_integration.py` — implemented and passing (Maya).
+> - `backtracking.py`, `genetic_algorithm.py`, `memetic_algorithm.py`, `interface.py`, and their test sections — pending implementation by teammates.
+>
 > **Read [`CONTRACTS.md`](CONTRACTS.md) before writing any code.** It is the frozen reference for every shared name, input and output.
 
 ---
@@ -86,7 +90,7 @@ pip install -r requirements.txt
 # 3. Launch the GUI                              (TBD once interface.py exists)
 python main.py
 
-# 4. Run a batch benchmark                       (TBD: final flags are listed in CONTRACTS.md C10)
+# 4. Run a batch benchmark                       (flags are documented in CONTRACTS.md C10)
 python main.py --benchmark
 
 # 5. Run the tests                               (run from the project root)

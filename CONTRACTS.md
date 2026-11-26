@@ -225,11 +225,12 @@ Rules every solver follows:
 | Name               | Input                                                                           | Output                                                                                                                              |
 |--------------------|---------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|
 | `ALGORITHMS`       | (dictionary)                                                                    | name (`"Backtracking"`, `"GA"`, `"MA"`) -> solver function                                                                          |
-| `run_one`          | puzzle, algorithm name, config                                                  | `SolverResult` with `elapsed_seconds` and `validated` set (`validated` comes from `validator.py`, **never from the solver's own claim**) |
-| `run_benchmark`    | puzzles folder, algorithm names, config, number of runs, base seed, output path | CSV file                                                                                                                            |
-| `plot_convergence` | results/histories                                                               | matplotlib figures (optional)                                                                                                       |
+| `run_one`          | puzzle, algorithm name, config                                                  | `SolverResult` with `elapsed_seconds`, `validated` (from `validator.py`, **never from the solver's own claim**), and `weighted_error` (computed for GA/MA; `None` for Backtracking) |
+| `run_benchmark`    | puzzles folder, algorithm names, config, number of runs, optional base seed, output path | CSV file                                                                                                                            |
+| `plot_convergence` | `results: Iterable[SolverResult]`, optional `output_folder: str \| Path \| None` | list of matplotlib figures (optional; saves `.png` files if `output_folder` is provided)                                            |
 
-- The runner scans `puzzles/` **recursively** for `.txt` files. Run `i` uses `seed = base seed + i`, so batches are repeatable.
+- The runner scans `puzzles/` **recursively** for `.txt` files (logging a warning if none are found). Run `i` uses `seed = effective_base_seed + i`, where `effective_base_seed` comes from `base_seed` if given, otherwise `config.seed` if set, otherwise `0`.
+- Unexpected runtime exceptions in a running solver inside `run_benchmark` are logged and recorded as a `"SOLVER_ERROR"` CSV row (preserving measured `elapsed seconds`) so the batch continues.
 - Maya delivers `run_one` with stub entries in `ALGORITHMS` by **Day 3**, so Salah is not blocked.
 
 **CSV columns (in this order):**
@@ -252,7 +253,7 @@ Rules every solver follows:
 
 - `python main.py` launches the GUI (imports `interface` lazily, then calls `launch_gui`).
 - `python main.py --benchmark` runs the batch runner (imports `benchmark` lazily, then calls `run_benchmark`).
-- Proposed flags for benchmark mode (Maya may refine before Day 3): `--puzzles`, `--algorithms`, `--runs`, `--seed`, `--time-limit`, `--out`.
+- Benchmark flags: `--puzzles`, `--algorithms`, `--runs`, `--seed`, `--time-limit`, `--out`, `--record-history`, `--population-size`, `--crossover-rate`, `--mutation-rate`, `--max-generations`, `--repair-rate`, `--max-nodes`, `--weights`.
 - Lazy imports keep benchmarks usable on a machine without Tkinter.
 
 ---

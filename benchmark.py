@@ -21,50 +21,97 @@ Planned contents (names only; see CONTRACTS.md C8):
     - run_benchmark           (recursive scan of puzzles/, repeatable seeds, CSV output)
     - plot_convergence        (optional, matplotlib)
     - CSV column list constant
-"""
-"""Algorithm registry, single-run validation, batch CSV export, and plots.
 
 Solver modules are imported lazily/defensively so this file can be used while
-teammates are still implementing their solver files. Replace the temporary
-fallbacks automatically by adding the corresponding solver module.
+teammates are still implementing their solver files. A solver that is not
+implemented yet is registered as a placeholder that raises
+SolverUnavailableError when called; it never returns a fake SolverResult.
 """
 from __future__ import annotations
 
 import csv
+import importlib
+import logging
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from puzzle_engine import Puzzle, evaluate, load_puzzle
+from puzzle_engine import Puzzle, PuzzleFormatError, evaluate, load_puzzle
 from solver_types import (
-    NOT_FOUND, SolverConfig, SolverResult,
+    NOT_FOUND, SOLVED, SolverConfig, SolverResult,
 )
 from validator import validate_solution
 
+logger = logging.getLogger(__name__)
+
 SolverFunction = Callable[[Puzzle, SolverConfig], SolverResult]
 
+DEFAULT_OUTPUT_PATH = Path("results") / "benchmark_results.csv"
 
-def _unavailable_solver(label: str) -> SolverFunction:
+
+class SolverUnavailableError(RuntimeError):
+    """The solver is not implemented yet (module or function is missing).
+
+    This is NOT a solver failure: no solver ran, so no result exists.
+    """
+
+
+class SolverLoadError(RuntimeError):
+    """The solver module exists but raised ImportError while loading.
+
+    The original exception is chained as ``__cause__``.
+    """
+
+
+def _placeholder_solver(
+    label: str,
+    error_type: type,
+    reason: str,
+    cause: Optional[BaseException] = None,
+) -> SolverFunction:
+    """Registry entry for a solver that could not be loaded.
+
+    Calling it raises ``error_type`` (it never returns a fake SolverResult), so
+    a missing solver cannot be mistaken for a solver that ran and found nothing.
+    """
     def solve(puzzle: Puzzle, config: SolverConfig) -> SolverResult:
-        return SolverResult(
-            algorithm=label,
-            puzzle=puzzle.name,
-            seed=config.seed,
-            status=NOT_FOUND,
-            message=f"{label} solver module is not available yet.",
-        )
+        raise error_type(f"{label}: {reason}") from cause
+
+    solve.unavailable_error = error_type
+    solve.unavailable_reason = f"{label}: {reason}"
     return solve
 
 
 def _load_solver(module_name: str, function_name: str, label: str) -> SolverFunction:
     try:
-        module = __import__(module_name, fromlist=[function_name])
-        function = getattr(module, function_name)
-        if not callable(function):
-            raise TypeError(f"{function_name} is not callable")
-        return function
-    except (ImportError, AttributeError):
-        return _unavailable_solver(label)
+        module = importlib.import_module(module_name)
+    except ModuleNotFoundError as exc:
+        if exc.name == module_name:
+            return _placeholder_solver(
+                label, SolverUnavailableError,
+                f"module '{module_name}' was not found.",
+            )
+        # The solver module exists but one of ITS imports is missing.
+        return _placeholder_solver(
+            label, SolverLoadError,
+            f"module '{module_name}' failed to import: {exc}", exc,
+        )
+    except ImportError as exc:
+        return _placeholder_solver(
+            label, SolverLoadError,
+            f"module '{module_name}' failed to import: {exc}", exc,
+        )
+
+    function = getattr(module, function_name, None)
+    if function is None:
+        return _placeholder_solver(
+            label, SolverUnavailableError,
+            f"module '{module_name}' has no function '{function_name}' yet.",
+        )
+    if not callable(function):
+        raise TypeError(f"{module_name}.{function_name} is not callable")
+    return function
 
 
 ALGORITHMS: dict[str, SolverFunction] = {
@@ -74,6 +121,13 @@ ALGORITHMS: dict[str, SolverFunction] = {
     "GA": _load_solver("genetic_algorithm", "solve_ga", "GA"),
     "MA": _load_solver("memetic_algorithm", "solve_ma", "MA"),
 }
+
+
+def is_available(algorithm_name: str) -> bool:
+    """True if ``algorithm_name`` is registered with a real solver loaded."""
+    solver = ALGORITHMS.get(algorithm_name)
+    return solver is not None and not hasattr(solver, "unavailable_error")
+
 
 CSV_COLUMNS = [
     "puzzle", "size", "difficulty", "expected status", "algorithm", "seed",
@@ -88,6 +142,18 @@ def run_one(
     algorithm_name: str,
     config: SolverConfig,
 ) -> SolverResult:
+    """Run one solver, then time and independently validate its result.
+
+    Raises SolverUnavailableError / SolverLoadError if the solver is not
+    available, so that case is never confused with a real solver outcome.
+    If evaluate() fails on the returned placement, unlit/conflicts/deviation
+    are left as None (not evaluated) and the reason is added to ``message``.
+
+    weighted_error is computed from config.weights and the ErrorBreakdown for
+    GA and MA when evaluate() succeeds. For Backtracking (or when evaluate()
+    fails), weighted_error is left as None per CONTRACTS.md C5, so None always
+    means "not applicable / not evaluated", never "zero errors".
+    """
     if algorithm_name not in ALGORITHMS:
         raise ValueError(
             f"Unknown algorithm {algorithm_name!r}. "
@@ -111,22 +177,34 @@ def run_one(
 
     try:
         breakdown = evaluate(puzzle, result.placement)
-    except (TypeError, ValueError):
-        result.unlit = 0
-        result.conflicts = 0
-        result.deviation = 0
-        result.message = (
-            f"{result.message} Placement could not be evaluated."
-        ).strip()
+    except (TypeError, ValueError) as exc:
+        # Never report zero errors for a failed evaluation: None = unknown.
+        result.unlit = None
+        result.conflicts = None
+        result.deviation = None
+        result.weighted_error = None
+        result.message = " ".join(filter(None, [
+            result.message,
+            f"Placement could not be evaluated: {exc}",
+        ]))
     else:
         result.unlit = breakdown.unlit
         result.conflicts = breakdown.conflicts
         result.deviation = breakdown.deviation
+        if algorithm_name in ("GA", "MA"):
+            w = config.weights
+            result.weighted_error = (
+                w[0] * breakdown.unlit
+                + w[1] * breakdown.conflicts
+                + w[2] * breakdown.deviation
+            )
+        else:
+            result.weighted_error = None
 
-    if result.status == "SOLVED" and not result.validated:
+    if result.status == SOLVED and not result.validated:
         result.status = NOT_FOUND
         detail = "Solver returned SOLVED, but independent validation failed."
-        result.message = f"{result.message} {detail}".strip()
+        result.message = " ".join(filter(None, [result.message, detail]))
 
     return result
 
@@ -159,12 +237,27 @@ def run_benchmark(
     algorithms: Optional[Iterable[str]] = None,
     config: Optional[SolverConfig] = None,
     runs: int = 1,
-    base_seed: int = 0,
-    output_path: str | Path = "benchmark_results.csv",
+    base_seed: Optional[int] = None,
+    output_path: str | Path = DEFAULT_OUTPUT_PATH,
 ) -> Path:
     """Run selected algorithms over every .txt puzzle found recursively.
 
-    Run i for each puzzle/algorithm receives seed ``base_seed + i``.
+    Seed handling:
+      - ``base_seed`` is the base for per-run seeds: run *i* uses
+        ``base_seed + i``.
+      - If ``base_seed`` is not given, it falls back to ``config.seed`` (when
+        provided) or 0, so that callers who set ``config.seed`` get the
+        expected reproducibility without also having to pass ``base_seed``.
+
+    Puzzle files that cannot be loaded are logged and skipped. Algorithms
+    whose solver is not implemented yet are logged and skipped. A solver whose
+    module exists but fails to import raises SolverLoadError immediately
+    (before any CSV is written).
+
+    If a *running* solver crashes with an unexpected exception, the error is
+    logged at ERROR level, a sentinel row (status ``SOLVER_ERROR``) is written
+    to the CSV so the file stays well-formed, and the benchmark continues.
+
     Returns the path of the generated CSV file.
     """
     folder = Path(puzzles_folder)
@@ -178,31 +271,96 @@ def run_benchmark(
     if unknown:
         raise ValueError(f"Unknown algorithm(s): {', '.join(unknown)}")
 
-    base_config = config or SolverConfig(time_limit=10.0)
+    runnable = []
+    for name in selected:
+        solver = ALGORITHMS[name]
+        error_type = getattr(solver, "unavailable_error", None)
+        if error_type is None:
+            runnable.append(name)
+        elif error_type is SolverUnavailableError:
+            logger.warning("Skipping %s: %s", name, solver.unavailable_reason)
+        else:
+            # Real load failure (e.g. broken import): log clearly and surface it.
+            logger.error("Failed to load %s: %s", name, solver.unavailable_reason)
+            solver(None, None)
+    selected = runnable
+
+    base_config = config if config is not None else SolverConfig(time_limit=10.0)
+
+    # Resolve the effective base seed: explicit argument > config.seed > 0.
+    if base_seed is not None:
+        effective_base_seed = base_seed
+    elif base_config.seed is not None:
+        effective_base_seed = base_config.seed
+    else:
+        effective_base_seed = 0
+
     puzzle_paths = sorted(folder.rglob("*.txt"))
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
+
+    if not puzzle_paths:
+        logger.warning(
+            "No .txt puzzle files found in %s — the output CSV will contain "
+            "only the header row.",
+            folder,
+        )
 
     with output.open("w", newline="", encoding="utf-8") as csv_file:
         writer = csv.DictWriter(csv_file, fieldnames=CSV_COLUMNS)
         writer.writeheader()
         for puzzle_path in puzzle_paths:
-            puzzle = load_puzzle(puzzle_path)
+            try:
+                puzzle = load_puzzle(puzzle_path)
+            except (PuzzleFormatError, OSError, UnicodeDecodeError) as exc:
+                logger.warning(
+                    "Skipping invalid puzzle file %s: %s", puzzle_path, exc
+                )
+                continue
             for algorithm_name in selected:
                 for run_index in range(runs):
-                    run_config = SolverConfig(
-                        time_limit=base_config.time_limit,
-                        seed=base_seed + run_index,
-                        record_history=base_config.record_history,
-                        population_size=base_config.population_size,
-                        crossover_rate=base_config.crossover_rate,
-                        mutation_rate=base_config.mutation_rate,
-                        max_generations=base_config.max_generations,
-                        weights=base_config.weights,
-                        repair_rate=base_config.repair_rate,
-                        max_nodes=base_config.max_nodes,
-                    )
-                    result = run_one(puzzle, algorithm_name, run_config)
+                    run_seed = effective_base_seed + run_index
+                    run_config = replace(base_config, seed=run_seed)
+                    run_started = time.perf_counter()
+                    try:
+                        result = run_one(puzzle, algorithm_name, run_config)
+                    except (SolverUnavailableError, SolverLoadError):
+                        # These indicate the solver was not registered as
+                        # runnable; they should not reach here, but re-raise
+                        # so the caller can see the problem clearly.
+                        raise
+                    except Exception as exc:
+                        elapsed = time.perf_counter() - run_started
+                        # An unexpected solver crash must not abort the entire
+                        # benchmark.  Log at ERROR level, write a sentinel row
+                        # with measured elapsed time so the CSV stays intact,
+                        # and continue.
+                        logger.error(
+                            "Solver %s crashed on puzzle %s run %d (seed %d) "
+                            "after %.6fs: %s",
+                            algorithm_name,
+                            puzzle.name,
+                            run_index,
+                            run_seed,
+                            elapsed,
+                            exc,
+                            exc_info=True,
+                        )
+                        crash_row = {col: "" for col in CSV_COLUMNS}
+                        crash_row.update({
+                            "puzzle": puzzle.name,
+                            "size": f"{puzzle.rows}x{puzzle.cols}",
+                            "difficulty": puzzle.difficulty,
+                            "expected status": puzzle.expected,
+                            "algorithm": algorithm_name,
+                            "seed": run_seed,
+                            "status": "SOLVER_ERROR",
+                            "validated": False,
+                            "elapsed seconds": f"{elapsed:.6f}",
+                            "bulbs": "",
+                        })
+                        writer.writerow(crash_row)
+                        continue
                     writer.writerow(_result_row(puzzle, result))
 
     return output
