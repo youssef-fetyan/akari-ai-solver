@@ -6,20 +6,22 @@ Owner: Fetyan
 Imports / dependencies: pytest, puzzle_engine, validator.
 
 Test areas:
-    - Parser: valid files, malformed files (PuzzleFormatError)
+    - Parser: valid files, edge cases (tabs, CRLF, empty headers), malformed files (PuzzleFormatError)
     - Known solutions (e.g. puzzles/7x7/sample_easy.txt) evaluate to zero error
     - visible_cells includes the queried cell itself
     - illuminated_cells matches evaluate's unlit list
-    - genes_to_placement / placement_to_genes round-trip
+    - genes_to_placement / placement_to_genes round-trip and validation
+    - Deterministic outputs in evaluate() and validate_solution()
+    - Validator independence (reads only raw_grid, rows, cols)
     - Engine says zero error  <=>  validator says valid, on hand-made and random placements
 """
 
 from __future__ import annotations
 
-import os
 import random
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,8 +30,10 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+import validator as validator_module
 from puzzle_engine import (
     ErrorBreakdown,
+    NumberedCell,
     Puzzle,
     PuzzleFormatError,
     evaluate,
@@ -40,7 +44,7 @@ from puzzle_engine import (
     placement_to_genes,
     visible_cells,
 )
-from validator import ValidationReport, validate_solution
+from validator import ValidationReport, Violation, validate_solution
 
 
 # ===================================================================
@@ -124,6 +128,25 @@ class TestParseValid:
         assert p.name == "foo"
         assert p.difficulty == "unknown"
 
+    def test_missing_blank_line_after_header(self) -> None:
+        p = parse_puzzle("name: compact\ndifficulty: easy\n...\n.#.\n...")
+        assert p.name == "compact"
+        assert p.difficulty == "easy"
+        assert p.rows == 3
+        assert p.cols == 3
+
+    def test_empty_header_values_fallback(self) -> None:
+        p = parse_puzzle("name:\ndifficulty:   \nexpected:\n\n...\n.#.\n...")
+        assert p.name == "unknown"
+        assert p.difficulty == "unknown"
+        assert p.expected == "unknown"
+
+    def test_load_puzzle_empty_name_falls_back_to_stem(self, tmp_path: Path) -> None:
+        f = tmp_path / "stem_puzzle.txt"
+        f.write_text("name:\n\n...\n.#.\n...\n", encoding="utf-8")
+        p = load_puzzle(f)
+        assert p.name == "stem_puzzle"
+
     def test_rectangular_grid(self) -> None:
         p = parse_puzzle("....\n....\n....")  # 3 rows x 4 cols
         assert p.rows == 3
@@ -135,6 +158,21 @@ class TestParseValid:
         assert p.rows == 3
         assert p.cols == 3
         assert p.raw_grid[1] == ".#."
+
+    def test_tabs_in_grid_rows(self) -> None:
+        """Accidental tabs in grid rows are stripped consistently with spaces."""
+        p = parse_puzzle(".\t.\t.\n.\t#\t.\n.\t.\t.")
+        assert p.rows == 3
+        assert p.cols == 3
+        assert p.raw_grid[1] == ".#."
+
+    def test_windows_crlf_line_endings(self) -> None:
+        text = "name: win\r\ndifficulty: easy\r\nexpected: solvable\r\n\r\n...\r\n.#.\r\n...\r\n"
+        p = parse_puzzle(text)
+        assert p.name == "win"
+        assert p.rows == 3
+        assert p.cols == 3
+        assert p.raw_grid == ("...", ".#.", "...")
 
     def test_trailing_blank_lines(self) -> None:
         p = parse_puzzle("...\n.#.\n...\n\n\n")
@@ -148,7 +186,7 @@ class TestParseValid:
     def test_load_puzzle_fallback_name(self, tmp_path: Path) -> None:
         """When no name header, load_puzzle uses the file stem."""
         f = tmp_path / "my_puzzle.txt"
-        f.write_text("...\n.#.\n...\n")
+        f.write_text("...\n.#.\n...\n", encoding="utf-8")
         p = load_puzzle(f)
         assert p.name == "my_puzzle"
 
@@ -176,6 +214,14 @@ class TestParseInvalid:
         with pytest.raises(PuzzleFormatError):
             parse_puzzle("name: test\ndifficulty: easy\n")
 
+    def test_unknown_header_key(self) -> None:
+        with pytest.raises(PuzzleFormatError, match="Unknown header key"):
+            parse_puzzle("name: test\nauthor: Alice\n\n...\n.#.\n...")
+
+    def test_blank_line_inside_grid(self) -> None:
+        with pytest.raises(PuzzleFormatError, match="Blank line"):
+            parse_puzzle("...\n\n.#.\n...")
+
     def test_ragged_rows(self) -> None:
         with pytest.raises(PuzzleFormatError):
             parse_puzzle("...\n..\n...")
@@ -200,10 +246,11 @@ class TestParseInvalid:
 class TestPuzzlePrecomputation:
 
     def test_white_cells_count(self, sample_puzzle: Puzzle) -> None:
-        """7x7 grid with 9 non-white cells → 40 white cells."""
+        """7x7 grid with 9 non-white cells -> 40 white cells."""
         assert len(sample_puzzle.white_cells) == 40
 
     def test_numbered_cells(self, sample_puzzle: Puzzle) -> None:
+        assert all(isinstance(nc, NumberedCell) for nc in sample_puzzle.numbered_cells)
         nums = {(nc.row, nc.col): nc.number for nc in sample_puzzle.numbered_cells}
         assert nums == {
             (0, 3): 1, (1, 5): 0, (3, 0): 1, (3, 6): 1,
@@ -241,14 +288,8 @@ class TestPuzzlePrecomputation:
         assert h_cells == white_set
         assert v_cells == white_set
 
-    def test_segment_lookup_exists(self, sample_puzzle: Puzzle) -> None:
-        """Every white cell has an h-segment and v-segment entry."""
-        for cell in sample_puzzle.white_cells:
-            assert cell in sample_puzzle._h_seg_index
-            assert cell in sample_puzzle._v_seg_index
-
     def test_immutability(self, sample_puzzle: Puzzle) -> None:
-        """Puzzle is frozen — cannot assign attributes."""
+        """Puzzle is frozen -- cannot assign attributes."""
         with pytest.raises(AttributeError):
             sample_puzzle.rows = 99  # type: ignore[misc]
 
@@ -265,8 +306,6 @@ class TestVisibleCells:
         assert cell in vis
 
     def test_stops_at_black_cell(self, sample_puzzle: Puzzle) -> None:
-        """(0,0) cannot see past #(1,1) — but they're in different rows/cols,
-        so check a cell blocked by a wall in its row or column."""
         # Cell (1,0) has # at (1,1) blocking rightward in row 1.
         vis = visible_cells(sample_puzzle, (1, 0))
         assert (1, 2) not in vis  # blocked by #(1,1)
@@ -282,31 +321,28 @@ class TestVisibleCells:
 
     def test_corner_cell(self, tiny_3x3: Puzzle) -> None:
         vis = visible_cells(tiny_3x3, (0, 0))
-        assert (0, 0) in vis
-        assert (0, 1) in vis
-        assert (1, 0) in vis
-        # (0,2) blocked by nothing in row but # at (1,1) is in a different row.
-        assert (0, 2) in vis  # row 0 is all white in 3x3 with center black
+        assert vis == {(0, 0), (0, 1), (0, 2), (1, 0), (2, 0)}
 
     def test_center_blocked_all_dirs(self) -> None:
         """In a + shape of blacks around center, center sees only itself."""
+        grid = ".#.\n#.#\n.#."
+        p = parse_puzzle(grid)
+        vis = visible_cells(p, (1, 1))
+        assert vis == {(1, 1)}
+
+    def test_center_open_cross(self) -> None:
+        """In an X shape of blacks, center sees all four orthogonal neighbours."""
         grid = "#.#\n...\n#.#"
         p = parse_puzzle(grid)
-        # (1,1) is the center white cell
         vis = visible_cells(p, (1, 1))
-        assert (1, 1) in vis
-        # It can see (1,0) and (1,2) horizontally, (0,1) and (2,1) vertically
-        assert (0, 1) in vis
-        assert (2, 1) in vis
-        assert (1, 0) in vis
-        assert (1, 2) in vis
+        assert vis == {(1, 1), (0, 1), (2, 1), (1, 0), (1, 2)}
 
     def test_non_white_cell_raises(self, sample_puzzle: Puzzle) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="not a white cell"):
             visible_cells(sample_puzzle, (1, 1))  # #
 
     def test_out_of_bounds_raises(self, sample_puzzle: Puzzle) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="out of bounds"):
             visible_cells(sample_puzzle, (99, 99))
 
 
@@ -339,6 +375,14 @@ class TestIlluminatedCells:
         white_set = set(sample_puzzle.white_cells)
         assert white_set - lit == set(e.unlit_cells)
 
+    def test_out_of_bounds_raises(self, sample_puzzle: Puzzle) -> None:
+        with pytest.raises(ValueError, match="out of bounds"):
+            illuminated_cells(sample_puzzle, {(99, 99)})
+
+    def test_non_white_raises(self, sample_puzzle: Puzzle) -> None:
+        with pytest.raises(ValueError, match="not a white cell"):
+            illuminated_cells(sample_puzzle, {(1, 1)})
+
 
 # ===================================================================
 # SECTION 5: evaluate tests
@@ -348,6 +392,7 @@ class TestEvaluate:
 
     def test_known_solution_zero_error(self, sample_puzzle: Puzzle) -> None:
         e = evaluate(sample_puzzle, SAMPLE_EASY_SOLUTION)
+        assert isinstance(e, ErrorBreakdown)
         assert e.unlit == 0
         assert e.conflicts == 0
         assert e.deviation == 0
@@ -356,9 +401,7 @@ class TestEvaluate:
     def test_empty_placement(self, sample_puzzle: Puzzle) -> None:
         e = evaluate(sample_puzzle, set())
         assert e.unlit == len(sample_puzzle.white_cells)
-        # No conflicts with zero bulbs.
         assert e.conflicts == 0
-        # Deviation: numbered cells with number > 0 contribute their number.
         expected_dev = sum(nc.number for nc in sample_puzzle.numbered_cells)
         assert e.deviation == expected_dev
 
@@ -379,12 +422,31 @@ class TestEvaluate:
         p = parse_puzzle("...")
         e = evaluate(p, {(0, 0), (0, 2)})
         assert e.conflicts == 1
+        assert e.conflict_pairs == (((0, 0), (0, 2)),)
 
     def test_three_bulbs_one_segment_three_conflicts(self) -> None:
         """Three bulbs in the same segment = C(3,2) = 3 conflicts."""
         p = parse_puzzle("...")
-        e = evaluate(p, {(0, 0), (0, 1), (0, 2)})
+        e = evaluate(p, {(0, 2), (0, 0), (0, 1)})
         assert e.conflicts == 3
+        assert e.conflict_pairs == (
+            ((0, 0), (0, 1)),
+            ((0, 0), (0, 2)),
+            ((0, 1), (0, 2)),
+        )
+
+    def test_conflict_pairs_deterministic_across_h_and_v(self) -> None:
+        """conflict_pairs must be sorted with a < b for every pair."""
+        p = parse_puzzle("...\n...\n...")
+        placement = {(2, 0), (0, 2), (0, 0), (1, 0)}
+        e = evaluate(p, placement)
+        assert e.conflict_pairs == (
+            ((0, 0), (0, 2)),
+            ((0, 0), (1, 0)),
+            ((0, 0), (2, 0)),
+            ((1, 0), (2, 0)),
+        )
+        assert e.conflicts == 4
 
     def test_bulbs_separated_by_black_no_conflict(self) -> None:
         """Bulbs on opposite sides of a black cell = 0 conflicts."""
@@ -396,45 +458,32 @@ class TestEvaluate:
         """A 0-cell with adjacent bulbs violates."""
         p = parse_puzzle(".0.")
         e = evaluate(p, {(0, 0)})
-        # 0-cell at (0,1) has 1 adjacent bulb, requires 0 → deviation=1.
         assert e.deviation == 1
+        assert e.violated_numbered == ((0, 1, 0, 1),)
 
     def test_four_cell_satisfied(self) -> None:
-        """A 4-cell surrounded by 4 bulbs."""
-        grid = ".#.\n.4.\n.#."
-        p = parse_puzzle(grid)
-        # 4-cell at (1,1). Adjacent whites: (0,1) blocked by #... wait
-        # Let me construct properly:
-        grid = "...\n.4.\n..."
-        p = parse_puzzle(grid)
-        # 4-cell at (1,1). Adjacent whites: (0,1),(2,1),(1,0),(1,2)
+        """A 4-cell surrounded by 4 bulbs has zero deviation."""
+        p = parse_puzzle("...\n.4.\n...")
         placement = {(0, 1), (2, 1), (1, 0), (1, 2)}
         e = evaluate(p, placement)
         assert e.deviation == 0
 
     def test_four_cell_undersupplied(self) -> None:
-        grid = "...\n.4.\n..."
-        p = parse_puzzle(grid)
-        # Only 2 bulbs adjacent to the 4-cell
+        p = parse_puzzle("...\n.4.\n...")
         placement = {(0, 1), (2, 1)}
         e = evaluate(p, placement)
         assert e.deviation == 2  # |2 - 4| = 2
 
-    def test_four_cell_oversupplied_impossible(self) -> None:
-        """A 4-cell can have at most 4 adj whites, so oversupply isn't
-        possible with valid input. Test a 2-cell oversupplied instead."""
-        grid = "...\n.2.\n..."
-        p = parse_puzzle(grid)
+    def test_two_cell_oversupplied(self) -> None:
+        p = parse_puzzle("...\n.2.\n...")
         placement = {(0, 1), (2, 1), (1, 0), (1, 2)}  # 4 adj bulbs, requires 2
         e = evaluate(p, placement)
         assert e.deviation == 2  # |4 - 2| = 2
 
     def test_unlit_cells_detail(self) -> None:
         p = parse_puzzle("...\n...\n...")
-        # Place a single bulb at (1,1) — center — lights the + shape.
         e = evaluate(p, {(1, 1)})
-        # Unlit are the four corners: (0,0),(0,2),(2,0),(2,2)
-        assert set(e.unlit_cells) == {(0, 0), (0, 2), (2, 0), (2, 2)}
+        assert e.unlit_cells == ((0, 0), (0, 2), (2, 0), (2, 2))
         assert e.unlit == 4
 
 
@@ -447,7 +496,6 @@ class TestGeneConversion:
     def test_round_trip(self, sample_puzzle: Puzzle) -> None:
         genes = placement_to_genes(sample_puzzle, SAMPLE_EASY_SOLUTION)
         reconstructed = genes_to_placement(sample_puzzle, genes)
-        # Solution only uses eligible cells, so round-trip should be exact.
         assert reconstructed == SAMPLE_EASY_SOLUTION
 
     def test_all_zeros(self, sample_puzzle: Puzzle) -> None:
@@ -459,9 +507,20 @@ class TestGeneConversion:
         result = genes_to_placement(sample_puzzle, genes)
         assert result == set(sample_puzzle.eligible_cells)
 
+    def test_empty_eligible_cells(self) -> None:
+        p = parse_puzzle("#")
+        assert genes_to_placement(p, []) == set()
+        assert placement_to_genes(p, set()) == []
+
     def test_wrong_length_raises(self, sample_puzzle: Puzzle) -> None:
         with pytest.raises(ValueError, match="length"):
             genes_to_placement(sample_puzzle, [0, 1])
+
+    @pytest.mark.parametrize("bad_value", [2, -1, True, False, 0.5, "1", None])
+    def test_non_binary_gene_raises(self, bad_value: object) -> None:
+        p = parse_puzzle("...")
+        with pytest.raises(ValueError, match="Invalid gene value"):
+            genes_to_placement(p, [0, bad_value, 0])  # type: ignore[list-item]
 
     def test_forbidden_cells_excluded(self, sample_puzzle: Puzzle) -> None:
         """Forbidden cells are not in eligible_cells, so they can't appear
@@ -471,14 +530,21 @@ class TestGeneConversion:
         assert not (placement & sample_puzzle.forbidden_cells)
 
     def test_placement_on_forbidden_maps_to_zero(self, sample_puzzle: Puzzle) -> None:
-        """Bulbs on forbidden cells map to 0 in genes (they're not eligible)."""
-        # Pick a forbidden cell
+        """Bulbs on forbidden white cells map to 0 in genes."""
         forbidden = next(iter(sample_puzzle.forbidden_cells))
         genes = placement_to_genes(sample_puzzle, {forbidden})
         assert all(g == 0 for g in genes)
 
+    def test_placement_to_genes_out_of_bounds_raises(self, sample_puzzle: Puzzle) -> None:
+        with pytest.raises(ValueError, match="out of bounds"):
+            placement_to_genes(sample_puzzle, {(99, 99)})
+
+    def test_placement_to_genes_non_white_raises(self, sample_puzzle: Puzzle) -> None:
+        with pytest.raises(ValueError, match="not a white cell"):
+            placement_to_genes(sample_puzzle, {(1, 1)})
+
     def test_gene_tuple_accepted(self, sample_puzzle: Puzzle) -> None:
-        """genes_to_placement should accept tuple as well as list."""
+        """genes_to_placement accepts tuple as well as list."""
         genes = tuple([0] * len(sample_puzzle.eligible_cells))
         result = genes_to_placement(sample_puzzle, genes)
         assert result == set()
@@ -492,53 +558,58 @@ class TestValidator:
 
     def test_known_solution_valid(self, sample_puzzle: Puzzle) -> None:
         report = validate_solution(sample_puzzle, SAMPLE_EASY_SOLUTION)
+        assert isinstance(report, ValidationReport)
         assert report.valid is True
         assert len(report.violations) == 0
 
     def test_empty_placement_invalid(self, sample_puzzle: Puzzle) -> None:
         report = validate_solution(sample_puzzle, set())
         assert report.valid is False
-        # Should have unlit violations (and numbered-cell violations).
         types = {v.type for v in report.violations}
         assert "unlit_cell" in types
 
     def test_bulb_out_of_bounds(self, sample_puzzle: Puzzle) -> None:
         report = validate_solution(sample_puzzle, {(99, 99)})
         assert report.valid is False
-        types = {v.type for v in report.violations}
-        assert "bulb_out_of_bounds" in types
+        assert Violation("bulb_out_of_bounds", ((99, 99),)) in report.violations
 
     def test_bulb_on_black_cell(self, sample_puzzle: Puzzle) -> None:
         report = validate_solution(sample_puzzle, {(1, 1)})
         assert report.valid is False
-        types = {v.type for v in report.violations}
-        assert "bulb_on_non_white" in types
+        assert Violation("bulb_on_non_white", ((1, 1),)) in report.violations
 
     def test_bulb_on_numbered_cell(self, sample_puzzle: Puzzle) -> None:
         report = validate_solution(sample_puzzle, {(0, 3)})
         assert report.valid is False
-        types = {v.type for v in report.violations}
-        assert "bulb_on_non_white" in types
+        assert Violation("bulb_on_non_white", ((0, 3),)) in report.violations
 
     def test_conflict_detected(self) -> None:
-        """Two bulbs seeing each other."""
         p = parse_puzzle("...")
         report = validate_solution(p, {(0, 0), (0, 2)})
         assert report.valid is False
-        types = {v.type for v in report.violations}
-        assert "bulb_conflict" in types
+        assert Violation("bulb_conflict", ((0, 0), (0, 2))) in report.violations
 
     def test_numbered_cell_wrong(self) -> None:
         p = parse_puzzle(".0.")
-        # Bulb next to 0-cell
         report = validate_solution(p, {(0, 0)})
         assert report.valid is False
-        types = {v.type for v in report.violations}
-        assert "numbered_cell_wrong" in types
+        assert Violation("numbered_cell_wrong", ((0, 1),)) in report.violations
 
     def test_negative_coordinates(self, sample_puzzle: Puzzle) -> None:
         report = validate_solution(sample_puzzle, {(-1, -1)})
         assert report.valid is False
+        assert Violation("bulb_out_of_bounds", ((-1, -1),)) in report.violations
+
+    def test_validator_reads_only_raw_grid_and_dimensions(self, sample_puzzle: Puzzle) -> None:
+        """Duck-typed minimal object proves validator never touches precomputed fields."""
+        minimal_puzzle = SimpleNamespace(
+            raw_grid=sample_puzzle.raw_grid,
+            rows=sample_puzzle.rows,
+            cols=sample_puzzle.cols,
+        )
+        report = validate_solution(minimal_puzzle, SAMPLE_EASY_SOLUTION)
+        assert report.valid is True
+        assert "puzzle_engine" not in validator_module.__dict__
 
 
 # ===================================================================
@@ -576,11 +647,9 @@ class TestEngineValidatorAgreement:
 
     def test_valid_1x3(self) -> None:
         p = parse_puzzle("...")
-        # Place one bulb — lights the whole row, no conflicts.
         self._assert_agreement(p, {(0, 1)})
 
     def test_random_placements_3x3(self) -> None:
-        """Generate multiple random placements on a 3x3 grid."""
         p = parse_puzzle("...\n.#.\n...")
         whites = list(p.white_cells)
         rng = random.Random(42)
@@ -608,7 +677,6 @@ class TestEngineValidatorAgreement:
             self._assert_agreement(sample_puzzle, placement)
 
     def test_gene_based_placements(self, sample_puzzle: Puzzle) -> None:
-        """Generate random gene vectors and test agreement."""
         rng = random.Random(777)
         n = len(sample_puzzle.eligible_cells)
         for _ in range(30):
@@ -617,12 +685,10 @@ class TestEngineValidatorAgreement:
             self._assert_agreement(sample_puzzle, placement)
 
     def test_all_eligible_placement(self, sample_puzzle: Puzzle) -> None:
-        """Place bulbs on all eligible cells — many conflicts."""
         placement = set(sample_puzzle.eligible_cells)
         self._assert_agreement(sample_puzzle, placement)
 
     def test_various_grid_shapes(self) -> None:
-        """Test rectangular grids of various sizes."""
         grids = [
             "....\n....",              # 2x4
             "..\n..\n..\n..",          # 4x2
@@ -671,53 +737,47 @@ class TestIlluminatedEvaluateConsistency:
 
 
 # ===================================================================
-# SECTION 10: Validator regression tests (review fixes)
+# SECTION 10: Validator regression & determinism tests
 # ===================================================================
 
 class TestValidatorRegressions:
-    """Tests added after code review fixes."""
+    """Tests for edge-case regressions and exact engine/validator parity."""
 
     def test_three_bulbs_one_segment_three_conflict_violations(self) -> None:
         """3 bulbs in one segment must report all C(3,2) = 3 unique
-        bulb_conflict violations, matching evaluate's conflict count."""
+        bulb_conflict violations, matching evaluate's conflict pairs."""
         p = parse_puzzle(".....")
         placement = {(0, 0), (0, 2), (0, 4)}
         report = validate_solution(p, placement)
-        conflict_violations = [v for v in report.violations
-                               if v.type == "bulb_conflict"]
-        assert len(conflict_violations) == 3
+        conflict_pairs = tuple(
+            v.cells for v in report.violations if v.type == "bulb_conflict"
+        )
+        expected = (
+            ((0, 0), (0, 2)),
+            ((0, 0), (0, 4)),
+            ((0, 2), (0, 4)),
+        )
+        assert conflict_pairs == expected
 
-        # Verify the pairs are the expected ones (order-independent).
-        pairs = {frozenset(v.cells) for v in conflict_violations}
-        expected_pairs = {
-            frozenset({(0, 0), (0, 2)}),
-            frozenset({(0, 0), (0, 4)}),
-            frozenset({(0, 2), (0, 4)}),
-        }
-        assert pairs == expected_pairs
-
-        # Cross-check: evaluate reports the same conflict count.
         e = evaluate(p, placement)
         assert e.conflicts == 3
+        assert e.conflict_pairs == expected
 
-    def test_bulb_on_black_does_not_count_for_numbered_cell(self) -> None:
-        """A bulb placed on a black cell (invalid) must NOT be counted
-        toward an adjacent numbered cell's constraint."""
-        # Grid: .1#
-        # Numbered 1-cell at (0,1). Black cell at (0,2).
-        # Place a bulb on the black cell (0,2) — it's invalid.
-        # The numbered cell should still report wrong (0 adj bulbs, needs 1).
+    def test_bulb_on_black_does_not_count_for_numbered_cell_or_illuminate(self) -> None:
+        """An invalid bulb on a black cell must NOT count toward an adjacent
+        numbered cell, illuminate adjacent white cells, or trigger conflicts."""
         p = parse_puzzle(".1#")
-        placement = {(0, 2)}  # bulb on black cell
-        report = validate_solution(p, placement)
+        report = validate_solution(p, {(0, 2)})
         assert report.valid is False
 
-        types = [v.type for v in report.violations]
-        assert "bulb_on_non_white" in types
-        assert "numbered_cell_wrong" in types
+        assert Violation("bulb_on_non_white", ((0, 2),)) in report.violations
+        assert Violation("numbered_cell_wrong", ((0, 1),)) in report.violations
+        assert Violation("unlit_cell", ((0, 0),)) in report.violations
+        assert all(v.type != "bulb_conflict" for v in report.violations)
 
-        # The numbered cell violation must be present because the invalid
-        # bulb on (0,2) should NOT satisfy the 1-cell's requirement.
-        numbered_violations = [v for v in report.violations
-                               if v.type == "numbered_cell_wrong"]
-        assert any((0, 1) in v.cells for v in numbered_violations)
+    def test_validator_violations_deterministic(self) -> None:
+        """Violation ordering is deterministic regardless of input set order."""
+        p = parse_puzzle("...\n...\n...")
+        r1 = validate_solution(p, {(9, 9), (-1, 0), (2, 0), (0, 2), (0, 0)})
+        r2 = validate_solution(p, {(0, 0), (0, 2), (2, 0), (-1, 0), (9, 9)})
+        assert r1.violations == r2.violations

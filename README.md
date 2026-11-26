@@ -8,40 +8,39 @@ A university project comparing three solvers for **Akari (Light Up)** puzzles:
 
 The project includes a Tkinter GUI for solving and editing puzzles, and a batch benchmark runner that writes CSV results for the report.
 
-> **Status: Phase 2 (scaffolding).** The Python files contain docstrings only. No logic exists yet.
+> **Status: Core Layer complete.** `puzzle_engine.py`, `validator.py`, and `tests/test_engine_validator.py` are implemented and passing. All other Python files (`solver_types.py`, `backtracking.py`, `genetic_algorithm.py`, `memetic_algorithm.py`, `benchmark.py`, `interface.py`, `main.py`, and their test files) remain docstring-only stubs ready for teammates to implement.
 > **Read [`CONTRACTS.md`](CONTRACTS.md) before writing any code.** It is the frozen reference for every shared name, input and output.
 
 ---
 
 ## Akari rules (summary)
 
-The assignment text is authoritative; this is a working summary.
+The assignment text is authoritative; this is a working summary. The board is a grid of **white cells** and **black cells**, where some black cells carry a number `0` to `4`.
 
-1. The board is a grid of **white cells** and **black cells**. Some black cells carry a number 0 to 4.
-2. Bulbs may be placed **only on white cells**.
-3. A bulb lights its own cell and every white cell in its row and column, stopping at the first black cell or the board edge.
-4. **Every white cell must be lit.**
-5. **No bulb may light another bulb.** Two bulbs must not see each other along a row or column.
-6. A **numbered black cell** must have **exactly that many bulbs** in its four orthogonal neighbours. A plain black cell has no constraint.
+1. Bulbs may be placed **only on white cells** (within the board bounds).
+2. A bulb lights its own cell and every white cell in its row and column, stopping at the first black cell or the board edge.
+3. **Every white cell must be lit.**
+4. **No bulb may light another bulb.** Two bulbs must not see each other along an unobstructed row or column.
+5. A **numbered black cell** (`0`-`4`) must have **exactly that many bulbs** in its four orthogonal neighbours. A plain black cell (`#`) has no constraint.
 
 ---
 
 ## Team ownership
 
-| Member  | Owns                                                                  |
-|---------|-----------------------------------------------------------------------|
+| Member  | Owns                                                                                                   |
+|---------|--------------------------------------------------------------------------------------------------------|
 | Maya    | `README.md`, `CONTRACTS.md`, `solver_types.py`, `benchmark.py`, `main.py`, `tests/test_integration.py` |
-| Fetyan  | `puzzle_engine.py`, `validator.py`, `tests/test_engine_validator.py`  |
-| Khudair | `backtracking.py`, Backtracking section of `tests/test_solvers.py`    |
-| Moaz    | `genetic_algorithm.py`, GA section of `tests/test_solvers.py`         |
-| Zein    | `memetic_algorithm.py`, MA section of `tests/test_solvers.py`         |
-| Salah   | `interface.py`                                                        |
+| Fetyan  | `puzzle_engine.py`, `validator.py`, `tests/test_engine_validator.py`                                   |
+| Khudair | `backtracking.py`, Backtracking section of `tests/test_solvers.py`                                     |
+| Moaz    | `genetic_algorithm.py`, GA section of `tests/test_solvers.py`                                          |
+| Zein    | `memetic_algorithm.py`, MA section of `tests/test_solvers.py`                                          |
+| Salah   | `interface.py`                                                                                         |
 
 ---
 
 ## Folder layout
 
-```
+```text
 akari-project/
 ├── README.md
 ├── CONTRACTS.md             frozen shared contracts (C1-C10)
@@ -102,7 +101,7 @@ Note: use `python -m pytest` (not bare `pytest`) so the project root is on the i
 
 See `CONTRACTS.md` C2. A minimal example, `puzzles/7x7/sample_easy.txt`:
 
-```
+```text
 name: sample_easy
 difficulty: easy
 expected: solvable
@@ -126,37 +125,41 @@ The core layer (`puzzle_engine.py` and `validator.py`) is ready. Here is how eve
 
 ```python
 # --- Loading a puzzle ---
-from puzzle_engine import load_puzzle, parse_puzzle, PuzzleFormatError
+from puzzle_engine import PuzzleFormatError, load_puzzle, parse_puzzle
 
 puzzle = load_puzzle("puzzles/7x7/sample_easy.txt")     # from file
-puzzle = parse_puzzle("...\n.#.\n...")                   # from string
+small_puzzle = parse_puzzle("...\n.#.\n...")            # from string
 
 # --- Backtracking / Solvers ---
 from puzzle_engine import (
-    visible_cells, illuminated_cells, evaluate,
-    genes_to_placement, placement_to_genes,
+    evaluate,
+    genes_to_placement,
+    illuminated_cells,
+    placement_to_genes,
+    visible_cells,
 )
 
-vis  = visible_cells(puzzle, (2, 3))          # set of cells a bulb at (2,3) lights (includes itself)
-lit  = illuminated_cells(puzzle, placement)    # set of all illuminated white cells
-err  = evaluate(puzzle, placement)             # ErrorBreakdown with .unlit, .conflicts, .deviation, .total_error
+placement = {(0, 0), (2, 2)}                            # sample placement of white cells
+vis = visible_cells(puzzle, (2, 3))                     # set of cells a bulb at (2, 3) lights (includes itself)
+lit = illuminated_cells(puzzle, placement)              # set of all illuminated white cells
+err = evaluate(puzzle, placement)                       # ErrorBreakdown: .unlit, .conflicts, .deviation, .total_error
 
 # --- GA / MA gene conversion ---
-genes     = placement_to_genes(puzzle, placement)      # list[int] aligned with puzzle.eligible_cells
-placement = genes_to_placement(puzzle, genes)           # set of (row, col)
+genes = placement_to_genes(puzzle, placement)           # list[int] of 0/1 aligned with puzzle.eligible_cells
+rebuilt = genes_to_placement(puzzle, genes)             # set of (row, col)
 
 # --- Independent validation (benchmark / GUI) ---
 from validator import validate_solution
 
-report = validate_solution(puzzle, placement)   # ValidationReport: .valid (bool), .violations
+report = validate_solution(puzzle, placement)           # ValidationReport: .valid (bool), .violations
 ```
 
 > **Key points:**
-> - `Puzzle` is immutable — never attempt to mutate it.
+> - `Puzzle` is immutable -- never attempt to mutate it.
 > - `evaluate()` returns raw, unweighted counts. Apply weights in GA/MA only.
-> - `validator.validate_solution()` works independently from the engine's precomputed structures — use it as the ground-truth check.
+> - `validator.validate_solution()` reads only `raw_grid`, `rows`, and `cols` independently from the engine's precomputed structures -- use it as the ground-truth check.
 > - `puzzle.eligible_cells` defines the fixed gene order for GA/MA.
-> - `puzzle.forbidden_cells` are white cells adjacent to `0`-cells — excluded from `eligible_cells`.
+> - `puzzle.forbidden_cells` are white cells adjacent to `0`-cells -- excluded from `eligible_cells`.
 
 ---
 
