@@ -12,3 +12,728 @@ Planned test areas (names only):
     - MA section (Zein): repair never returns a wrong-length vector; repair does not
       increase the errors it claims to fix
 """
+
+# ===========================================================================
+# GA SECTION (Moaz) -- START
+# Self-contained: imports and fixtures are prefixed/local so this section can
+# be merged next to the Backtracking and MA sections without name clashes.
+# ===========================================================================
+import ast
+import inspect
+import random
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import genetic_algorithm as ga
+from genetic_algorithm import run_ga, solve_ga, weighted_error
+from puzzle_engine import (
+    evaluate,
+    genes_to_placement,
+    parse_puzzle,
+    placement_to_genes,
+)
+from solver_types import (
+    NOT_FOUND,
+    PROVEN_UNSOLVABLE,
+    SOLVED,
+    TIMEOUT,
+    SolverConfig,
+    SolverResult,
+)
+from validator import validate_solution
+
+GA_SAMPLE_EASY_TEXT = """name: sample_easy
+difficulty: easy
+expected: solvable
+
+...1...
+.#...0.
+.......
+1..#..1
+.......
+.0...#.
+...1...
+"""
+
+# Known valid solution (CONTRACTS.md appendix).
+GA_SAMPLE_EASY_SOLUTION = {
+    (0, 0), (0, 6), (1, 3), (2, 2), (3, 1),
+    (3, 5), (4, 4), (5, 3), (6, 0), (6, 6),
+}
+
+# "11": two numbered cells and no white cells -> zero eligible cells (empty
+# gene vector) and a permanent deviation of 2. Provably never solvable, which
+# makes it a deterministic way to exercise NOT_FOUND / TIMEOUT.
+GA_UNSOLVABLE_TEXT = "11"
+
+
+@pytest.fixture
+def ga_sample():
+    return parse_puzzle(GA_SAMPLE_EASY_TEXT)
+
+
+@pytest.fixture
+def ga_unsolvable():
+    return parse_puzzle(GA_UNSOLVABLE_TEXT)
+
+
+def _ga_cfg(**overrides):
+    params = dict(
+        time_limit=30.0, seed=0, population_size=20, max_generations=5,
+    )
+    params.update(overrides)
+    return SolverConfig(**params)
+
+
+def _ga_offspring_per_generation(pop_size):
+    return pop_size - min(ga.ELITE_COUNT, pop_size - 1)
+
+
+def _ga_result_fields(result):
+    return (
+        result.algorithm, result.puzzle, result.seed, result.status,
+        sorted(result.placement), result.unlit, result.conflicts,
+        result.deviation, result.weighted_error, result.generations,
+        result.evaluations, list(result.history), result.message,
+    )
+
+
+# ---------------------------------------------------------------------------
+# weighted_error
+# ---------------------------------------------------------------------------
+
+def test_ga_weighted_error_zero_for_known_solution(ga_sample):
+    breakdown = evaluate(ga_sample, GA_SAMPLE_EASY_SOLUTION)
+    assert weighted_error(breakdown, (1, 1, 1)) == 0
+    assert weighted_error(breakdown, (7.5, 3, 11)) == 0
+
+
+@pytest.mark.parametrize("text, placement, expected", [
+    # Only unlit cells (3 of them): weight 0 -> 5*3 = 15
+    ("...", set(), 15),
+    # Only one conflict: weight 1 -> 7
+    ("...", {(0, 0), (0, 2)}, 7),
+    # Only deviation 1 (bulbs on both sides of a "1"): weight 2 -> 11
+    (".1.", {(0, 0), (0, 2)}, 11),
+])
+def test_ga_weighted_error_uses_each_weight_for_its_component(text, placement, expected):
+    puzzle = parse_puzzle(text)
+    breakdown = evaluate(puzzle, placement)
+    assert weighted_error(breakdown, (5, 7, 11)) == expected
+
+
+def test_ga_weighted_error_matches_manual_formula(ga_sample):
+    weights = (1.5, 2.0, 3.5)
+    breakdown = evaluate(ga_sample, {(0, 0), (2, 2), (2, 3)})
+    expected = (
+        weights[0] * breakdown.unlit
+        + weights[1] * breakdown.conflicts
+        + weights[2] * breakdown.deviation
+    )
+    value = weighted_error(breakdown, weights)
+    assert isinstance(value, (int, float))
+    assert value == expected
+    assert value > 0
+
+
+def test_ga_weighted_error_rejects_wrong_weight_count(ga_sample):
+    breakdown = evaluate(ga_sample, set())
+    with pytest.raises(ValueError):
+        weighted_error(breakdown, (1, 1))
+
+
+# ---------------------------------------------------------------------------
+# Basic correctness / SolverResult
+# ---------------------------------------------------------------------------
+
+def test_ga_returns_well_formed_result(ga_sample):
+    config = _ga_cfg(seed=3, weights=(1.0, 2.0, 3.0))
+    result = solve_ga(ga_sample, config)
+
+    assert isinstance(result, SolverResult)
+    assert result.algorithm == "GA"
+    assert result.puzzle == "sample_easy"
+    assert result.seed == 3
+    assert result.status in {SOLVED, TIMEOUT, NOT_FOUND}
+    assert result.status != PROVEN_UNSOLVABLE
+    assert isinstance(result.placement, set)
+    eligible = set(ga_sample.eligible_cells)
+    for cell in result.placement:
+        assert isinstance(cell, tuple) and len(cell) == 2
+        assert all(type(v) is int for v in cell)
+        assert cell in eligible
+
+    # The reported errors are exactly what the engine says about the placement.
+    breakdown = evaluate(ga_sample, result.placement)
+    assert result.unlit == breakdown.unlit
+    assert result.conflicts == breakdown.conflicts
+    assert result.deviation == breakdown.deviation
+    assert result.weighted_error == weighted_error(breakdown, config.weights)
+    # elapsed_seconds / validated are finalized by benchmark.run_one, not here.
+    assert result.elapsed_seconds == 0.0
+    assert result.validated is None
+    assert result.message
+
+
+@pytest.mark.parametrize("text, bulbs", [
+    ("...", 1),  # exactly one bulb lights a 1x3 strip without a conflict
+    ("#", 0),    # nothing to light: solved by the very first individual
+])
+def test_ga_solves_trivial_puzzles(text, bulbs):
+    puzzle = parse_puzzle(text)
+    result = solve_ga(puzzle, _ga_cfg(max_generations=50))
+    assert result.status == SOLVED
+    assert result.weighted_error == 0
+    assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
+    assert validate_solution(puzzle, result.placement).valid
+    assert len(result.placement) == bulbs
+
+
+def test_ga_solves_small_board_and_validator_agrees():
+    puzzle = parse_puzzle("...\n.#.\n...")
+    result = solve_ga(puzzle, _ga_cfg(max_generations=100))
+    assert result.status == SOLVED
+    assert validate_solution(puzzle, result.placement).valid
+    assert evaluate(puzzle, result.placement).total_error == 0
+
+
+def test_ga_solves_sample_easy_with_fixed_seed_regression(ga_sample):
+    # Deterministic for a fixed seed (not luck): seed 4 solves quickly.
+    # If the operators are ever retuned, pick another solving seed.
+    result = solve_ga(ga_sample, SolverConfig(
+        time_limit=30.0, seed=4, population_size=100, max_generations=300,
+    ))
+    assert result.status == SOLVED
+    assert validate_solution(ga_sample, result.placement).valid
+    assert evaluate(ga_sample, result.placement).total_error == 0
+    assert result.weighted_error == 0
+
+
+def test_ga_zero_weighted_error_means_valid_and_vice_versa(ga_sample):
+    rng = random.Random(1)
+    n = len(ga_sample.eligible_cells)
+    for _ in range(40):
+        genes = [rng.randint(0, 1) for _ in range(n)]
+        placement = genes_to_placement(ga_sample, genes)
+        werr = weighted_error(evaluate(ga_sample, placement), (1, 1, 1))
+        assert (werr == 0) == validate_solution(ga_sample, placement).valid
+    solution_genes = placement_to_genes(ga_sample, GA_SAMPLE_EASY_SOLUTION)
+    assert weighted_error(
+        evaluate(ga_sample, genes_to_placement(ga_sample, solution_genes)), (1, 1, 1)
+    ) == 0
+
+
+def test_ga_solved_decided_by_raw_errors_not_weighted_value():
+    # With all-zero weights the weighted error is always 0, but an unsolvable
+    # puzzle must still not be reported as SOLVED.
+    puzzle = parse_puzzle(GA_UNSOLVABLE_TEXT)
+    result = solve_ga(puzzle, _ga_cfg(weights=(0.0, 0.0, 0.0)))
+    assert result.status == NOT_FOUND
+    assert result.weighted_error == 0
+    assert result.deviation == 2
+
+
+def test_ga_uses_defaults_for_unset_fields(ga_unsolvable):
+    # population_size etc. are None -> module defaults (unsolvable puzzle, so
+    # the run cannot end early).
+    result = solve_ga(ga_unsolvable, SolverConfig(
+        time_limit=30.0, seed=1, max_generations=1))
+    pop = ga.DEFAULT_POPULATION_SIZE
+    assert result.status == NOT_FOUND
+    assert result.evaluations == pop + _ga_offspring_per_generation(pop)
+
+
+# ---------------------------------------------------------------------------
+# Determinism / randomness
+# ---------------------------------------------------------------------------
+
+def test_ga_same_seed_same_config_identical_results(ga_sample):
+    config = _ga_cfg(seed=11, population_size=30, max_generations=15,
+                     record_history=True)
+    first = solve_ga(ga_sample, config)
+    second = solve_ga(ga_sample, config)
+    assert _ga_result_fields(first) == _ga_result_fields(second)
+
+
+def test_ga_different_seeds_explore_differently(ga_sample):
+    outcomes = set()
+    for seed in range(6):
+        result = solve_ga(ga_sample, _ga_cfg(seed=seed, max_generations=3,
+                                             record_history=True))
+        outcomes.add((tuple(result.history), tuple(sorted(result.placement))))
+    # The seed really drives the run: six seeds do not all behave the same.
+    assert len(outcomes) > 1
+
+
+def test_ga_independent_of_and_does_not_touch_global_random_state(ga_sample):
+    config = _ga_cfg(seed=5, max_generations=10, record_history=True)
+
+    random.seed(1)
+    first = solve_ga(ga_sample, config)
+    random.seed(999)
+    second = solve_ga(ga_sample, config)
+    assert _ga_result_fields(first) == _ga_result_fields(second)
+
+    random.seed(123)
+    before = random.getstate()
+    solve_ga(ga_sample, config)
+    assert random.getstate() == before
+
+
+def test_ga_source_never_seeds_or_uses_global_random():
+    tree = ast.parse(inspect.getsource(ga))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id == "random":
+                assert node.attr in {"Random"}, (
+                    f"genetic_algorithm uses random.{node.attr}; "
+                    "only a local random.Random instance is allowed"
+                )
+
+
+# ---------------------------------------------------------------------------
+# Gene representation / operators
+# ---------------------------------------------------------------------------
+
+def _is_gene_vector(genes, n):
+    return (
+        isinstance(genes, list)
+        and len(genes) == n
+        and all(type(g) is int and g in (0, 1) for g in genes)
+    )
+
+
+def test_ga_initial_population_shape_and_values():
+    rng = random.Random(0)
+    for n_genes in (0, 1, 2, 32):
+        population = ga._initial_population(n_genes, 7, rng)
+        assert len(population) == 7
+        assert all(_is_gene_vector(ind, n_genes) for ind in population)
+        # Individuals are independent lists.
+        assert len({id(ind) for ind in population}) == 7
+
+
+@pytest.mark.parametrize("n_genes", [0, 1, 2, 3, 40])
+def test_ga_crossover_returns_new_valid_child_without_touching_parents(n_genes):
+    rng = random.Random(7)
+    parent_a = [1] * n_genes
+    parent_b = [0] * n_genes
+    for _ in range(50):
+        child = ga._two_point_crossover(parent_a, parent_b, rng)
+        assert _is_gene_vector(child, n_genes)
+        assert child is not parent_a and child is not parent_b
+        child.extend([1, 1])
+        if child:
+            child[0] = 1 - child[0]
+    assert parent_a == [1] * n_genes
+    assert parent_b == [0] * n_genes
+
+
+def test_ga_crossover_genes_come_from_parents_in_position():
+    rng = random.Random(3)
+    a = [1, 1, 1, 1, 1, 1]
+    b = [0, 0, 0, 0, 0, 0]
+    for _ in range(30):
+        child = ga._two_point_crossover(a, b, rng)
+        # Pattern is a-b-a: ones, then a block of zeros, then ones.
+        assert re.fullmatch(r"1*0*1*", "".join(map(str, child)))
+
+
+def test_ga_mutation_extremes_and_values():
+    rng = random.Random(0)
+    genes = [0, 1, 0, 1, 1]
+    ga._mutate(genes, 0.0, rng)
+    assert genes == [0, 1, 0, 1, 1]
+    ga._mutate(genes, 1.0, rng)
+    assert genes == [1, 0, 1, 0, 0]
+    assert _is_gene_vector(genes, 5)
+    empty: list[int] = []
+    ga._mutate(empty, 1.0, rng)
+    assert empty == []
+
+
+def test_ga_tournament_select_returns_valid_index_and_prefers_better():
+    rng = random.Random(0)
+    errors = [5.0, 1.0, 9.0, 3.0]
+    picks = [ga._tournament_select(errors, 3, rng) for _ in range(200)]
+    assert all(0 <= p < len(errors) for p in picks)
+    assert picks.count(1) > picks.count(2)
+    assert ga._tournament_select([4.0], 3, rng) == 0
+
+
+def test_ga_all_evaluated_individuals_are_valid_gene_vectors(ga_sample):
+    seen = []
+
+    def spy_repair(puzzle, genes, rng):
+        seen.append(list(genes))
+        return genes
+
+    run_ga(ga_sample, _ga_cfg(repair_rate=1.0, max_generations=4), spy_repair)
+    n = len(ga_sample.eligible_cells)
+    assert seen
+    assert all(_is_gene_vector(g, n) for g in seen)
+
+
+@pytest.mark.parametrize("text", ["#", "...", GA_UNSOLVABLE_TEXT, ".0.", "...\n.4.\n..."])
+@pytest.mark.parametrize("pop_size", [1, 2, 3])
+def test_ga_edge_case_puzzles_and_tiny_populations(text, pop_size):
+    puzzle = parse_puzzle(text)
+    result = solve_ga(puzzle, _ga_cfg(population_size=pop_size, max_generations=6,
+                                      record_history=True))
+    assert result.status in {SOLVED, NOT_FOUND}
+    assert set(result.placement) <= set(puzzle.eligible_cells)
+    evaluate(puzzle, result.placement)  # must not raise
+    assert len(result.history) == result.generations + 1
+
+
+def test_ga_placement_never_uses_forbidden_cells(ga_sample):
+    result = solve_ga(ga_sample, _ga_cfg(population_size=50, max_generations=20))
+    assert not (result.placement & ga_sample.forbidden_cells)
+
+
+# ---------------------------------------------------------------------------
+# Counters and history
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("pop_size", [1, 2, 5, 10])
+def test_ga_evaluation_count_matches_calls_to_evaluate(ga_unsolvable, monkeypatch, pop_size):
+    calls = []
+    real_evaluate = ga.evaluate
+
+    def counting_evaluate(puzzle, placement):
+        calls.append(1)
+        return real_evaluate(puzzle, placement)
+
+    monkeypatch.setattr(ga, "evaluate", counting_evaluate)
+    gens = 4
+    result = solve_ga(ga_unsolvable, _ga_cfg(population_size=pop_size, max_generations=gens))
+
+    assert result.status == NOT_FOUND
+    assert result.generations == gens
+    assert result.evaluations == len(calls)
+    assert result.evaluations == pop_size + gens * _ga_offspring_per_generation(pop_size)
+
+
+def test_ga_generations_stop_at_max_generations(ga_sample):
+    result = solve_ga(ga_sample, _ga_cfg(max_generations=3, population_size=8))
+    assert result.status == NOT_FOUND
+    assert result.generations == 3
+
+
+def test_ga_history_recorded_only_when_requested(ga_sample):
+    off = solve_ga(ga_sample, _ga_cfg(record_history=False))
+    assert off.history == []
+    default = solve_ga(ga_sample, _ga_cfg())
+    assert default.history == []
+
+    on = solve_ga(ga_sample, _ga_cfg(record_history=True, max_generations=12))
+    assert len(on.history) == on.generations + 1
+    assert all(isinstance(v, float) for v in on.history)
+    assert all(later <= earlier for earlier, later in zip(on.history, on.history[1:]))
+    assert on.history[-1] == on.weighted_error
+
+
+def test_ga_history_when_solved_ends_at_zero():
+    puzzle = parse_puzzle("...\n.#.\n...")
+    result = solve_ga(puzzle, _ga_cfg(record_history=True, max_generations=100))
+    assert result.status == SOLVED
+    assert len(result.history) == result.generations + 1
+    assert result.history[-1] == 0
+
+
+def test_ga_history_complete_after_timeout(ga_unsolvable):
+    result = solve_ga(ga_unsolvable, SolverConfig(
+        time_limit=1e-9, seed=0, record_history=True))
+    assert result.status == TIMEOUT
+    assert len(result.history) == result.generations + 1
+
+
+# ---------------------------------------------------------------------------
+# Termination
+# ---------------------------------------------------------------------------
+
+def test_ga_not_found_at_generation_limit(ga_unsolvable):
+    result = solve_ga(ga_unsolvable, _ga_cfg(max_generations=7))
+    assert result.status == NOT_FOUND
+    assert result.generations == 7
+    assert result.status != PROVEN_UNSOLVABLE
+
+
+def test_ga_timeout_when_time_limit_reached(ga_unsolvable):
+    # Tiny limit: one evaluation happens, then the limit is noticed.
+    result = solve_ga(ga_unsolvable, SolverConfig(time_limit=1e-9, seed=0))
+    assert result.status == TIMEOUT
+    assert result.evaluations == 1
+    assert result.generations == 0
+
+
+def test_ga_timeout_stops_a_search_with_no_other_limit(ga_unsolvable):
+    # No max_generations: only the clock can stop an unsolvable puzzle.
+    result = solve_ga(ga_unsolvable, SolverConfig(time_limit=0.05, seed=0, population_size=10))
+    assert result.status == TIMEOUT
+    assert result.generations >= 1
+
+
+def test_ga_timeout_returns_evaluable_best_so_far(ga_sample):
+    result = solve_ga(ga_sample, SolverConfig(time_limit=1e-9, seed=2))
+    assert result.status == TIMEOUT
+    breakdown = evaluate(ga_sample, result.placement)
+    assert result.unlit == breakdown.unlit
+
+
+def test_ga_solved_beats_timeout_when_first_individual_is_valid():
+    puzzle = parse_puzzle("#")
+    result = solve_ga(puzzle, SolverConfig(time_limit=1e-9, seed=0))
+    assert result.status == SOLVED
+    assert result.evaluations == 1 and result.generations == 0
+
+
+def test_ga_never_returns_proven_unsolvable(ga_sample, ga_unsolvable):
+    for puzzle in (ga_sample, ga_unsolvable):
+        for cfg in (_ga_cfg(max_generations=2), SolverConfig(time_limit=1e-9, seed=1)):
+            assert solve_ga(puzzle, cfg).status != PROVEN_UNSOLVABLE
+            assert run_ga(puzzle, cfg, lambda p, g, r: g).status != PROVEN_UNSOLVABLE
+
+
+# ---------------------------------------------------------------------------
+# Repair-hook compatibility (tested without the memetic algorithm)
+# ---------------------------------------------------------------------------
+
+def _zero_repair(puzzle, genes, rng):
+    return [0] * len(genes)
+
+
+def test_ga_run_without_repair_matches_solve_ga(ga_sample):
+    config = _ga_cfg(seed=8, max_generations=10, record_history=True)
+    assert _ga_result_fields(run_ga(ga_sample, config)) == _ga_result_fields(
+        solve_ga(ga_sample, config))
+    assert _ga_result_fields(run_ga(ga_sample, config, None)) == _ga_result_fields(
+        solve_ga(ga_sample, config))
+
+
+def test_ga_repair_hook_receives_puzzle_valid_genes_and_local_rng(ga_sample):
+    calls = []
+
+    def hook(puzzle, genes, rng):
+        calls.append((puzzle, list(genes), rng))
+        return genes
+
+    config = _ga_cfg(repair_rate=1.0, max_generations=3, seed=4)
+    run_ga(ga_sample, config, hook)
+
+    n = len(ga_sample.eligible_cells)
+    assert calls
+    assert all(c[0] is ga_sample for c in calls)
+    assert all(_is_gene_vector(c[1], n) for c in calls)
+    assert all(isinstance(c[2], random.Random) for c in calls)
+    # One generator for the whole run, and it is not the global one.
+    assert len({id(c[2]) for c in calls}) == 1
+
+
+def test_ga_repair_rate_zero_never_repairs(ga_sample):
+    calls = []
+    pop, gens = 10, 5
+    result = run_ga(
+        ga_sample,
+        _ga_cfg(population_size=pop, max_generations=gens, repair_rate=0.0),
+        lambda p, g, r: calls.append(1) or g,
+    )
+    assert calls == []
+    assert result.evaluations == pop + gens * _ga_offspring_per_generation(pop)
+
+
+def test_ga_repair_rate_one_repairs_every_offspring_and_counts_reevaluations(ga_sample):
+    calls = []
+    pop, gens = 10, 5
+
+    def hook(puzzle, genes, rng):
+        calls.append(1)
+        return _zero_repair(puzzle, genes, rng)
+
+    result = run_ga(
+        ga_sample,
+        _ga_cfg(population_size=pop, max_generations=gens, repair_rate=1.0),
+        hook,
+    )
+    offspring = gens * _ga_offspring_per_generation(pop)
+    assert result.status == NOT_FOUND
+    assert len(calls) == offspring
+    # initial pop + (pre-repair eval + post-repair re-eval) per offspring
+    assert result.evaluations == pop + 2 * offspring
+
+
+def test_ga_repair_evaluations_match_real_evaluate_calls(ga_sample, monkeypatch):
+    real_evaluate = ga.evaluate
+    count = []
+    monkeypatch.setattr(ga, "evaluate",
+                        lambda p, pl: count.append(1) or real_evaluate(p, pl))
+    repairs = []
+    result = run_ga(
+        ga_sample,
+        _ga_cfg(population_size=12, max_generations=6, repair_rate=0.5, seed=21),
+        lambda p, g, r: repairs.append(1) or _zero_repair(p, g, r),
+    )
+    offspring = 6 * _ga_offspring_per_generation(12)
+    assert result.evaluations == len(count)
+    assert result.evaluations == 12 + offspring + len(repairs)
+
+
+def test_ga_repair_probability_is_respected(ga_unsolvable):
+    calls = []
+    pop, gens = 20, 30
+    run_ga(
+        ga_unsolvable,
+        _ga_cfg(population_size=pop, max_generations=gens, repair_rate=0.5, seed=9),
+        lambda p, g, r: calls.append(1) or g,
+    )
+    offspring = gens * _ga_offspring_per_generation(pop)  # 570
+    # Fixed seed, so deterministic; bounds are ~10 standard deviations wide.
+    assert offspring * 0.35 < len(calls) < offspring * 0.65
+
+
+def test_ga_repaired_genes_replace_the_offspring(ga_sample):
+    solution_genes = placement_to_genes(ga_sample, GA_SAMPLE_EASY_SOLUTION)
+    calls = []
+    pop = 10
+
+    def hook(puzzle, genes, rng):
+        calls.append(list(genes))
+        return list(solution_genes)
+
+    result = run_ga(
+        ga_sample,
+        _ga_cfg(population_size=pop, max_generations=5, repair_rate=1.0, seed=1),
+        hook,
+    )
+    # The first offspring is repaired into the known solution, which then is
+    # evaluated (counted) and returned: proof the repaired vector is the
+    # individual, not just a temporary fitness helper.
+    assert len(calls) == 1
+    assert calls[0] != solution_genes
+    assert result.status == SOLVED
+    assert result.placement == GA_SAMPLE_EASY_SOLUTION
+    assert result.generations == 1
+    assert result.evaluations == pop + 2  # initial pop + pre-repair + re-eval
+
+
+def test_ga_repaired_individuals_become_parents(ga_sample):
+    # The hook always returns V = the known solution minus one bulb (a very
+    # good but invalid vector). With mutation off, children of V-parents are
+    # exactly V, so from generation 2 on the vectors handed to the hook must be
+    # (almost) V, while generation-1 inputs come from the random initial
+    # population and are far from V.
+    solution_genes = placement_to_genes(ga_sample, GA_SAMPLE_EASY_SOLUTION)
+    v = list(solution_genes)
+    v[v.index(1)] = 0
+    received = []
+
+    def hook(puzzle, genes, rng):
+        received.append(list(genes))
+        return list(v)
+
+    pop, gens = 10, 3
+    per_gen = _ga_offspring_per_generation(pop)
+    run_ga(
+        ga_sample,
+        _ga_cfg(population_size=pop, max_generations=gens, repair_rate=1.0,
+                mutation_rate=0.0, seed=2),
+        hook,
+    )
+    assert len(received) == gens * per_gen
+
+    def distance(genes):
+        return sum(a != b for a, b in zip(genes, v))
+
+    first = [distance(g) for g in received[:per_gen]]
+    later = [distance(g) for g in received[per_gen:]]
+    assert sum(later) / len(later) < sum(first) / len(first) / 2
+
+
+def test_ga_offspring_never_alias_parents(ga_sample):
+    # The hook scribbles all-ones over the vector it is handed (in place) and
+    # returns a *different* all-zero vector. If an offspring shared its list
+    # with a parent (the crossover_rate=0 "copy" path), the scribble would
+    # corrupt that parent and later children would arrive as all-ones.
+    # Initial individuals have at most ~35% ones, so a legitimate all-ones
+    # input is impossible.
+    received = []
+
+    def hook(puzzle, genes, rng):
+        received.append(list(genes))
+        for i in range(len(genes)):
+            genes[i] = 1
+        return [0] * len(genes)
+
+    run_ga(
+        ga_sample,
+        _ga_cfg(population_size=10, max_generations=3, repair_rate=1.0,
+                crossover_rate=0.0, mutation_rate=0.0, seed=6),
+        hook,
+    )
+    assert received
+    assert not any(all(g == 1 for g in vector) for vector in received)
+
+
+def test_ga_repair_hook_may_return_the_same_list_it_was_given(ga_sample):
+    def hook(puzzle, genes, rng):
+        genes[0] = 1 - genes[0]
+        return genes  # modified in place and returned
+
+    result = run_ga(ga_sample, _ga_cfg(repair_rate=1.0, max_generations=5), hook)
+    assert result.status in {SOLVED, NOT_FOUND}
+    evaluate(ga_sample, result.placement)
+
+
+def test_ga_repair_run_is_deterministic_and_uses_the_shared_rng(ga_sample):
+    def noisy_repair(puzzle, genes, rng):
+        out = list(genes)
+        out[rng.randrange(len(out))] ^= 1  # consumes the GA's own generator
+        return out
+
+    config = _ga_cfg(seed=13, repair_rate=0.7, max_generations=10, record_history=True)
+    first = run_ga(ga_sample, config, noisy_repair)
+    second = run_ga(ga_sample, config, noisy_repair)
+    assert _ga_result_fields(first) == _ga_result_fields(second)
+
+
+def test_ga_repair_rate_none_defaults_to_always_when_hook_given(ga_sample):
+    calls = []
+    pop, gens = 6, 3
+    run_ga(
+        ga_sample,
+        SolverConfig(time_limit=30.0, seed=0, population_size=pop, max_generations=gens),
+        lambda p, g, r: calls.append(1) or _zero_repair(p, g, r),
+    )
+    assert len(calls) == gens * _ga_offspring_per_generation(pop)
+    assert ga.DEFAULT_REPAIR_RATE == 1.0
+
+
+def test_ga_rejects_malformed_repair_output(ga_sample):
+    cfg = _ga_cfg(repair_rate=1.0)
+    with pytest.raises(ValueError, match="length"):
+        run_ga(ga_sample, cfg, lambda p, g, r: g[:-1])
+    with pytest.raises(ValueError):
+        run_ga(ga_sample, cfg, lambda p, g, r: [2] * len(g))
+    with pytest.raises(ValueError):
+        run_ga(ga_sample, cfg, lambda p, g, r: [True] * len(g))
+
+
+def test_ga_does_not_import_memetic_algorithm():
+    tree = ast.parse(inspect.getsource(ga))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module)
+    assert "memetic_algorithm" not in imported
+
+
+# ===========================================================================
+# GA SECTION (Moaz) -- END
+# ===========================================================================
