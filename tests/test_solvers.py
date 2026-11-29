@@ -737,3 +737,475 @@ def test_ga_does_not_import_memetic_algorithm():
 # ===========================================================================
 # GA SECTION (Moaz) -- END
 # ===========================================================================
+
+
+# ===========================================================================
+# BACKTRACKING SECTION (Khudair) -- START
+# Self-contained: imports, fixtures, and helpers are prefixed/local so this
+# section coexists cleanly with GA and MA sections without name clashes.
+# ===========================================================================
+import ast as bt_ast
+import inspect as bt_inspect
+import random as bt_random
+import sys as bt_sys
+from pathlib import Path as BtPath
+
+import pytest
+
+_BT_ROOT = str(BtPath(__file__).resolve().parent.parent)
+if _BT_ROOT not in bt_sys.path:
+    bt_sys.path.insert(0, _BT_ROOT)
+
+import backtracking as bt
+from backtracking import solve_backtracking
+from puzzle_engine import (
+    evaluate as bt_evaluate,
+    parse_puzzle as bt_parse_puzzle,
+)
+from solver_types import (
+    NOT_FOUND as BT_NOT_FOUND,
+    PROVEN_UNSOLVABLE as BT_PROVEN_UNSOLVABLE,
+    SOLVED as BT_SOLVED,
+    TIMEOUT as BT_TIMEOUT,
+    SolverConfig as BtSolverConfig,
+    SolverResult as BtSolverResult,
+)
+from validator import validate_solution as bt_validate_solution
+
+BT_SAMPLE_EASY_TEXT = """name: sample_easy
+difficulty: easy
+expected: solvable
+
+...1...
+.#...0.
+.......
+1..#..1
+.......
+.0...#.
+...1...
+"""
+
+
+@pytest.fixture
+def bt_sample_easy():
+    return bt_parse_puzzle(BT_SAMPLE_EASY_TEXT)
+
+
+def _bt_cfg(**overrides):
+    params = dict(time_limit=10.0, seed=0)
+    params.update(overrides)
+    return BtSolverConfig(**params)
+
+
+# ---------------------------------------------------------------------------
+# Contract & empty-placement / zero-white edge cases
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("grid_text", ["#", "##\n##", "0#"])
+def test_bt_solves_zero_white_empty_placement_and_meets_contract(grid_text):
+    puzzle = bt_parse_puzzle(f"name: empty_ok\n\n{grid_text}")
+    result = solve_backtracking(puzzle, _bt_cfg(seed=7))
+
+    assert isinstance(result, BtSolverResult)
+    assert result.algorithm == "Backtracking"
+    assert result.puzzle == "empty_ok"
+    assert result.seed == 7
+    assert result.status == BT_SOLVED
+    assert result.placement == set()
+    assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
+    assert result.weighted_error is None
+    assert result.elapsed_seconds == 0.0
+    assert result.validated is None
+    assert result.generations == 0
+    assert result.history == []
+    assert result.nodes >= 0
+    assert result.backtracks == 0
+    assert result.evaluations >= 1
+    assert result.message
+    assert bt_validate_solution(puzzle, result.placement).valid
+
+
+@pytest.mark.parametrize("grid_text, expected_deviation", [
+    ("11", 2),
+    ("1#", 1),
+    ("#\n2", 2),
+])
+def test_bt_zero_white_with_nonzero_number_is_proven_unsolvable(
+    grid_text, expected_deviation
+):
+    puzzle = bt_parse_puzzle(grid_text)
+    result = solve_backtracking(puzzle, _bt_cfg(seed=3))
+
+    assert isinstance(result, BtSolverResult)
+    assert result.algorithm == "Backtracking"
+    assert result.status == BT_PROVEN_UNSOLVABLE
+    assert result.placement == set()
+    assert result.unlit == 0
+    assert result.conflicts == 0
+    assert result.deviation == expected_deviation
+    assert result.weighted_error is None
+    assert result.evaluations >= 1
+    assert result.message
+    assert not bt_validate_solution(puzzle, result.placement).valid
+
+
+# ---------------------------------------------------------------------------
+# Solvable puzzles & complete search
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("grid_text", [
+    ".",
+    "...",
+    "1.",
+    ".2.",
+    "...\n.#.\n...",
+    "...\n.4.\n...",
+    "..0\n...\n0..",
+    "....\n....\n....\n....",
+    "....\n.1..\n..1.\n....",
+])
+def test_bt_solves_small_and_branching_puzzles(grid_text):
+    puzzle = bt_parse_puzzle(grid_text)
+    result = solve_backtracking(puzzle, _bt_cfg())
+
+    assert result.status == BT_SOLVED
+    assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
+    assert result.weighted_error is None
+    assert bt_evaluate(puzzle, result.placement).total_error == 0
+    assert bt_validate_solution(puzzle, result.placement).valid
+    assert not (result.placement & puzzle.forbidden_cells)
+    assert result.placement <= set(puzzle.eligible_cells)
+
+
+def test_bt_solves_sample_easy(bt_sample_easy):
+    result = solve_backtracking(bt_sample_easy, _bt_cfg(seed=42))
+
+    assert isinstance(result, BtSolverResult)
+    assert result.algorithm == "Backtracking"
+    assert result.puzzle == "sample_easy"
+    assert result.seed == 42
+    assert result.status == BT_SOLVED
+    assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
+    assert result.weighted_error is None
+    assert result.elapsed_seconds == 0.0
+    assert result.validated is None
+    assert result.evaluations >= 1
+    assert result.nodes >= 1
+    assert bt_evaluate(bt_sample_easy, result.placement).total_error == 0
+    assert bt_validate_solution(bt_sample_easy, result.placement).valid
+    assert not (result.placement & bt_sample_easy.forbidden_cells)
+
+
+# ---------------------------------------------------------------------------
+# Provably unsolvable puzzles
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("grid_text", [
+    # Both isolated white cells must hold bulbs, violating the 1-cell between them.
+    ".1.",
+    # Corner 4 has only 2 adjacent white cells.
+    "4.\n..",
+    # White center surrounded by 0-cells cannot hold a bulb or be lit.
+    ".0.\n0.0\n.0.",
+    # 2-cell whose only two white neighbors are both forbidden by a 0-cell.
+    "2.\n.0",
+    # Non-trivial unsolvable board requiring constraint search to disprove.
+    ".1..\n...2\n.1..",
+])
+def test_bt_proves_unsolvable_puzzles(grid_text):
+    puzzle = bt_parse_puzzle(grid_text)
+    result = solve_backtracking(puzzle, _bt_cfg())
+
+    assert result.status == BT_PROVEN_UNSOLVABLE
+    assert result.weighted_error is None
+    assert result.evaluations >= 1
+    assert result.message
+    breakdown = bt_evaluate(puzzle, result.placement)
+    assert breakdown.total_error > 0
+    assert (result.unlit, result.conflicts, result.deviation) == (
+        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
+    )
+    assert not bt_validate_solution(puzzle, result.placement).valid
+    assert result.placement <= set(puzzle.eligible_cells)
+
+
+# ---------------------------------------------------------------------------
+# Time and node limits (deterministic clock / max_nodes)
+# ---------------------------------------------------------------------------
+
+def _bt_stepping_clock(values):
+    """Return a deterministic clock callable yielding values then repeating the last."""
+    seq = list(values)
+    index = 0
+
+    def fake_perf_counter():
+        nonlocal index
+        val = seq[index]
+        if index < len(seq) - 1:
+            index += 1
+        return val
+
+    return fake_perf_counter
+
+
+def test_bt_timeout_stops_cleanly_and_returns_evaluated_best_placement(monkeypatch):
+    puzzle = bt_parse_puzzle("....\n....\n....\n....")
+    # Call 1 (__init__ deadline): 0.0 -> deadline=1.0
+    # Call 2 (root node): 0.1 -> ok
+    # Call 3 (branch 1 node): 0.2 -> places first bulb, records non-empty best
+    # Call 4 (next child node): 2.0 -> exceeds deadline -> TIMEOUT
+    monkeypatch.setattr(
+        bt.time, "perf_counter", _bt_stepping_clock([0.0, 0.1, 0.2, 2.0])
+    )
+
+    result = solve_backtracking(puzzle, _bt_cfg(time_limit=1.0))
+
+    assert result.status == BT_TIMEOUT
+    assert result.status != BT_PROVEN_UNSOLVABLE
+    assert result.weighted_error is None
+    assert result.nodes >= 2
+    assert result.evaluations >= 1
+    assert len(result.placement) >= 1
+    assert result.placement <= set(puzzle.eligible_cells)
+    breakdown = bt_evaluate(puzzle, result.placement)
+    assert (result.unlit, result.conflicts, result.deviation) == (
+        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
+    )
+    assert result.conflicts == 0
+    assert result.unlit < len(puzzle.white_cells)
+
+
+def test_bt_timeout_on_unsolvable_puzzle_never_claims_proven_unsolvable(monkeypatch):
+    puzzle = bt_parse_puzzle(".1..\n...2\n.1..")
+    # Allow root node to start, then expire clock before branching finishes.
+    monkeypatch.setattr(
+        bt.time, "perf_counter", _bt_stepping_clock([0.0, 0.1, 5.0])
+    )
+
+    result = solve_backtracking(puzzle, _bt_cfg(time_limit=1.0))
+
+    assert result.status == BT_TIMEOUT
+    assert result.status != BT_PROVEN_UNSOLVABLE
+    breakdown = bt_evaluate(puzzle, result.placement)
+    assert (result.unlit, result.conflicts, result.deviation) == (
+        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
+    )
+
+
+def test_bt_solved_beats_timeout_on_empty_placement_puzzle(monkeypatch):
+    puzzle = bt_parse_puzzle("#")
+    monkeypatch.setattr(
+        bt.time, "perf_counter", _bt_stepping_clock([0.0, 100.0])
+    )
+
+    result = solve_backtracking(puzzle, _bt_cfg(time_limit=1.0))
+
+    assert result.status == BT_SOLVED
+    assert result.placement == set()
+    assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("node_limit", [1, 2, 3])
+def test_bt_respects_max_nodes_and_returns_not_found(node_limit):
+    puzzle = bt_parse_puzzle(".....\n.....\n.....\n.....\n.....")
+    result = solve_backtracking(puzzle, _bt_cfg(max_nodes=node_limit))
+
+    assert result.status == BT_NOT_FOUND
+    assert result.status != BT_PROVEN_UNSOLVABLE
+    assert result.nodes <= node_limit
+    assert result.nodes == node_limit
+    assert result.weighted_error is None
+    assert result.evaluations >= 1
+    assert result.placement <= set(puzzle.eligible_cells)
+    breakdown = bt_evaluate(puzzle, result.placement)
+    assert (result.unlit, result.conflicts, result.deviation) == (
+        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
+    )
+    assert result.conflicts == 0
+    if node_limit >= 2:
+        assert len(result.placement) >= 1
+        assert result.unlit < len(puzzle.white_cells)
+
+
+def test_bt_max_nodes_on_unsolvable_puzzle_never_claims_proven_unsolvable():
+    puzzle = bt_parse_puzzle(".1..\n...2\n.1..")
+    result = solve_backtracking(puzzle, _bt_cfg(max_nodes=1))
+
+    assert result.status == BT_NOT_FOUND
+    assert result.status != BT_PROVEN_UNSOLVABLE
+    assert result.nodes == 1
+    breakdown = bt_evaluate(puzzle, result.placement)
+    assert (result.unlit, result.conflicts, result.deviation) == (
+        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Determinism, evaluation accounting, legality, completeness & integration
+# ---------------------------------------------------------------------------
+
+def _bt_result_snapshot(result):
+    return (
+        result.algorithm,
+        result.puzzle,
+        result.seed,
+        result.status,
+        sorted(result.placement),
+        result.unlit,
+        result.conflicts,
+        result.deviation,
+        result.weighted_error,
+        result.nodes,
+        result.backtracks,
+        result.generations,
+        result.evaluations,
+        list(result.history),
+        result.message,
+    )
+
+
+def test_bt_deterministic_and_does_not_touch_global_random(bt_sample_easy):
+    config = _bt_cfg(seed=11)
+
+    bt_random.seed(1)
+    first = solve_backtracking(bt_sample_easy, config)
+    bt_random.seed(999)
+    second = solve_backtracking(bt_sample_easy, config)
+    assert _bt_result_snapshot(first) == _bt_result_snapshot(second)
+
+    bt_random.seed(123)
+    before = bt_random.getstate()
+    solve_backtracking(bt_sample_easy, config)
+    assert bt_random.getstate() == before
+
+
+def test_bt_module_has_clean_dependencies_and_no_random():
+    tree = bt_ast.parse(bt_inspect.getsource(bt))
+    imported = set()
+    for node in bt_ast.walk(tree):
+        if isinstance(node, bt_ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, bt_ast.ImportFrom):
+            imported.add(node.module)
+
+    forbidden_imports = {
+        "random", "validator", "benchmark", "genetic_algorithm",
+        "memetic_algorithm", "interface", "main",
+    }
+    assert not (imported & forbidden_imports)
+
+
+def test_bt_evaluation_count_matches_real_evaluate_calls(
+    bt_sample_easy, monkeypatch
+):
+    real_evaluate = bt.evaluate
+    calls = []
+
+    def counting_evaluate(puzzle, placement):
+        calls.append(1)
+        return real_evaluate(puzzle, placement)
+
+    monkeypatch.setattr(bt, "evaluate", counting_evaluate)
+
+    for puzzle, cfg in (
+        (bt_sample_easy, _bt_cfg()),
+        (bt_parse_puzzle("#"), _bt_cfg()),
+        (bt_parse_puzzle(".1..\n...2\n.1.."), _bt_cfg()),
+        (bt_parse_puzzle(".....\n.....\n.....\n.....\n....."), _bt_cfg(max_nodes=2)),
+    ):
+        calls.clear()
+        result = solve_backtracking(puzzle, cfg)
+        assert result.evaluations == len(calls)
+        assert result.evaluations >= 1
+
+
+def test_bt_never_places_bulbs_on_forbidden_or_black_cells_across_outcomes(
+    bt_sample_easy, monkeypatch
+):
+    unsolvable = bt_parse_puzzle("..0\n.4.\n0..")
+    branching_with_zero = bt_parse_puzzle("..0.\n....\n....\n.0..")
+
+    cases = [
+        solve_backtracking(bt_sample_easy, _bt_cfg()),
+        solve_backtracking(unsolvable, _bt_cfg()),
+        solve_backtracking(branching_with_zero, _bt_cfg(max_nodes=2)),
+    ]
+    monkeypatch.setattr(
+        bt.time, "perf_counter", _bt_stepping_clock([0.0, 0.1, 0.2, 5.0])
+    )
+    cases.append(solve_backtracking(branching_with_zero, _bt_cfg(time_limit=1.0)))
+
+    for puzzle, result in zip(
+        (bt_sample_easy, unsolvable, branching_with_zero, branching_with_zero),
+        cases,
+    ):
+        eligible = set(puzzle.eligible_cells)
+        assert result.placement <= eligible
+        assert not (result.placement & puzzle.forbidden_cells)
+        for r, c in result.placement:
+            assert puzzle.raw_grid[r][c] == "."
+
+
+def test_bt_matches_brute_force_oracle_on_diverse_3x3_boards():
+    """Verify soundness and completeness against an independent brute-force oracle."""
+    rng = bt_random.Random(2026)
+    alphabet = [".", ".", ".", ".", ".", "#", "0", "1", "2", "3", "4"]
+
+    saw_solvable = 0
+    saw_unsolvable = 0
+    for _ in range(40):
+        grid = "\n".join(
+            "".join(rng.choice(alphabet) for _ in range(3)) for _ in range(3)
+        )
+        puzzle = bt_parse_puzzle(grid)
+        eligible = puzzle.eligible_cells
+        n = len(eligible)
+
+        oracle_solvable = False
+        for mask in range(1 << n):
+            candidate = {eligible[i] for i in range(n) if (mask >> i) & 1}
+            if bt_validate_solution(puzzle, candidate).valid:
+                oracle_solvable = True
+                break
+
+        result = solve_backtracking(puzzle, _bt_cfg())
+        if oracle_solvable:
+            saw_solvable += 1
+            assert result.status == BT_SOLVED, f"Missed solution on:\n{grid}"
+            assert bt_validate_solution(puzzle, result.placement).valid
+            assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
+        else:
+            saw_unsolvable += 1
+            assert result.status == BT_PROVEN_UNSOLVABLE, (
+                f"Expected PROVEN_UNSOLVABLE on:\n{grid}"
+            )
+            assert not bt_validate_solution(puzzle, result.placement).valid
+
+    assert saw_solvable > 0
+    assert saw_unsolvable > 0
+
+
+def test_bt_integrates_with_benchmark_run_one(bt_sample_easy):
+    import benchmark as bt_benchmark
+
+    assert bt_benchmark.is_available("Backtracking") is True
+
+    solved = bt_benchmark.run_one(bt_sample_easy, "Backtracking", _bt_cfg(seed=5))
+    assert solved.status == BT_SOLVED
+    assert solved.validated is True
+    assert solved.elapsed_seconds >= 0.0
+    assert solved.weighted_error is None
+    assert (solved.unlit, solved.conflicts, solved.deviation) == (0, 0, 0)
+
+    unsolvable = bt_parse_puzzle(".1..\n...2\n.1..")
+    proved = bt_benchmark.run_one(unsolvable, "Backtracking", _bt_cfg(seed=5))
+    assert proved.status == BT_PROVEN_UNSOLVABLE
+    assert proved.validated is False
+    assert proved.elapsed_seconds >= 0.0
+    assert proved.weighted_error is None
+
+
+# ===========================================================================
+# BACKTRACKING SECTION (Khudair) -- END
+# ===========================================================================
+
