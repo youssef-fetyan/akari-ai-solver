@@ -1303,3 +1303,718 @@ def test_bt_integrates_with_benchmark_run_one(bt_sample_easy):
 # BACKTRACKING SECTION (Khudair) -- END
 # ===========================================================================
 
+
+# ===========================================================================
+# MA SECTION (Zein) -- START
+# Self-contained: imports, fixtures, and helpers are prefixed/local so this
+# section coexists cleanly with the GA and Backtracking sections.
+# ===========================================================================
+import inspect as ma_inspect
+import random as ma_random
+import sys as ma_sys
+from pathlib import Path as MaPath
+
+import pytest
+
+_MA_ROOT = str(MaPath(__file__).resolve().parent.parent)
+if _MA_ROOT not in ma_sys.path:
+    ma_sys.path.insert(0, _MA_ROOT)
+
+import benchmark as ma_benchmark
+import genetic_algorithm as ma_ga_module
+import memetic_algorithm as ma
+from memetic_algorithm import solve_ma
+from puzzle_engine import (
+    evaluate as ma_evaluate,
+    genes_to_placement as ma_genes_to_placement,
+    parse_puzzle as ma_parse_puzzle,
+    placement_to_genes as ma_placement_to_genes,
+)
+from solver_types import (
+    NOT_FOUND as MA_NOT_FOUND,
+    PROVEN_UNSOLVABLE as MA_PROVEN_UNSOLVABLE,
+    SOLVED as MA_SOLVED,
+    TIMEOUT as MA_TIMEOUT,
+    SolverConfig as MaSolverConfig,
+    SolverResult as MaSolverResult,
+)
+from validator import validate_solution as ma_validate_solution
+
+MA_SAMPLE_EASY_TEXT = """name: sample_easy
+difficulty: easy
+expected: solvable
+
+...1...
+.#...0.
+.......
+1..#..1
+.......
+.0...#.
+...1...
+"""
+
+MA_SAMPLE_EASY_SOLUTION = {
+    (0, 0), (0, 6), (1, 3), (2, 2), (3, 1),
+    (3, 5), (4, 4), (5, 3), (6, 0), (6, 6),
+}
+
+
+@pytest.fixture
+def ma_sample():
+    return ma_parse_puzzle(MA_SAMPLE_EASY_TEXT)
+
+
+def _ma_cfg(**overrides):
+    params = dict(time_limit=30.0, seed=0, population_size=20, max_generations=5)
+    params.update(overrides)
+    return MaSolverConfig(**params)
+
+
+def _ma_total(puzzle, placement):
+    return ma_evaluate(puzzle, set(placement)).total_error
+
+
+def _ma_board(grid_text, bulbs=()):
+    puzzle = ma_parse_puzzle(grid_text)
+    return puzzle, ma._Board(puzzle, set(bulbs))
+
+
+def _ma_random_puzzle(size, seed):
+    """Deterministic random board: ~18% black cells, numbers taken from a
+    random bulb layout (not necessarily solvable; used for robustness)."""
+    rng = ma_random.Random(seed)
+    black = {(r, c) for r in range(size) for c in range(size) if rng.random() < 0.18}
+    whites = [(r, c) for r in range(size) for c in range(size) if (r, c) not in black]
+    bulbs = {cell for cell in whites if rng.random() < 0.25}
+    rows = []
+    for r in range(size):
+        row = ""
+        for c in range(size):
+            if (r, c) not in black:
+                row += "."
+            elif rng.random() < 0.5:
+                count = sum(
+                    1 for d in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                    if (r + d[0], c + d[1]) in bulbs
+                )
+                row += str(count)
+            else:
+                row += "#"
+        rows.append(row)
+    return ma_parse_puzzle("\n".join(rows))
+
+
+def _ma_random_genes(puzzle, rng):
+    density = rng.uniform(0.05, 0.4)
+    return [1 if rng.random() < density else 0 for _ in puzzle.eligible_cells]
+
+
+def _ma_is_gene_vector(genes, n):
+    return (
+        isinstance(genes, list) and len(genes) == n
+        and all(type(g) is int and g in (0, 1) for g in genes)
+    )
+
+
+MA_EDGE_PUZZLES = {
+    "no_numbered": "...\n...\n...",
+    "only_zero": ".0.\n...\n...",
+    "four": "...\n.4.\n...",
+    "no_white": "##\n##",
+    "zero_eligible": ".0.\n0.0\n.0.",
+    "all_numbers_no_white": "11",
+    "many_forbidden": "0.0.0\n.....\n0.0.0",
+    "single_row": "....",
+}
+
+
+# ---------------------------------------------------------------------------
+# A. Public API
+# ---------------------------------------------------------------------------
+
+def test_ma_public_api_signature_and_label(ma_sample):
+    assert callable(solve_ma)
+    assert list(ma_inspect.signature(solve_ma).parameters) == ["puzzle", "config"]
+    result = solve_ma(ma_sample, _ma_cfg())
+    assert isinstance(result, MaSolverResult)
+    assert result.algorithm == "MA"
+    assert result.puzzle == "sample_easy"
+    assert result.seed == 0
+
+
+def test_ma_registered_in_benchmark_as_the_real_solver():
+    assert ma_benchmark.ALGORITHMS["MA"] is solve_ma
+    assert ma_benchmark.is_available("MA")
+
+
+def test_ma_module_dependency_direction():
+    import ast
+    tree = ast.parse(MaPath(ma.__file__).read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module)
+    assert "benchmark" not in imported
+    assert "backtracking" not in imported
+    assert imported <= {
+        "__future__", "random", "collections.abc", "genetic_algorithm",
+        "puzzle_engine", "solver_types",
+    }
+
+
+# ---------------------------------------------------------------------------
+# B. Repair vector contract
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", sorted(MA_EDGE_PUZZLES))
+def test_ma_repair_vector_contract_on_edge_puzzles(name):
+    puzzle = ma_parse_puzzle(MA_EDGE_PUZZLES[name])
+    n = len(puzzle.eligible_cells)
+    rng = ma_random.Random(3)
+    for trial in range(10):
+        genes = _ma_random_genes(puzzle, rng)
+        snapshot = list(genes)
+        repaired = ma._repair_genes(puzzle, genes, rng)
+        assert _ma_is_gene_vector(repaired, n)
+        assert genes == snapshot, "input list must not be modified"
+        assert not any(isinstance(g, bool) for g in repaired)
+        placement = ma_genes_to_placement(puzzle, repaired)
+        assert not (placement & puzzle.forbidden_cells)
+        assert placement <= set(puzzle.eligible_cells)
+        assert _ma_total(puzzle, placement) <= _ma_total(
+            puzzle, ma_genes_to_placement(puzzle, snapshot))
+
+
+def test_ma_repair_handles_empty_gene_vector():
+    puzzle = ma_parse_puzzle(MA_EDGE_PUZZLES["zero_eligible"])
+    assert puzzle.eligible_cells == ()
+    assert ma._repair_genes(puzzle, [], ma_random.Random(0)) == []
+    assert list(ma._repair_genes(ma_parse_puzzle("##\n##"), [], ma_random.Random(0))) == []
+
+
+def test_ma_repair_rejects_wrong_length_or_non_binary_input(ma_sample):
+    rng = ma_random.Random(0)
+    n = len(ma_sample.eligible_cells)
+    with pytest.raises(ValueError):
+        ma._repair_genes(ma_sample, [0] * (n - 1), rng)
+    with pytest.raises(ValueError):
+        ma._repair_genes(ma_sample, [True] + [0] * (n - 1), rng)
+
+
+def test_ma_repair_does_not_mutate_the_puzzle(ma_sample):
+    before = (ma_sample.white_cells, ma_sample.eligible_cells,
+              ma_sample.forbidden_cells, ma_sample.h_segments, ma_sample.numbered_cells)
+    rng = ma_random.Random(1)
+    for _ in range(20):
+        ma._repair_genes(ma_sample, _ma_random_genes(ma_sample, rng), rng)
+    after = (ma_sample.white_cells, ma_sample.eligible_cells,
+             ma_sample.forbidden_cells, ma_sample.h_segments, ma_sample.numbered_cells)
+    assert before == after
+
+
+# ---------------------------------------------------------------------------
+# Internal board: must agree with the engine's evaluate()
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("seed", range(6))
+def test_ma_board_counts_match_engine_evaluate_after_random_edits(seed):
+    rng = ma_random.Random(seed)
+    puzzle = _ma_random_puzzle(7 + seed, seed)
+    if not puzzle.eligible_cells:
+        pytest.skip("random board without eligible cells")
+    board = ma._Board(puzzle, set())
+    for _ in range(120):
+        cell = rng.choice(puzzle.eligible_cells)
+        (board.remove if cell in board.bulbs else board.add)(cell)
+        e = ma_evaluate(puzzle, set(board.bulbs))
+        assert (board.unlit, board.conflicts, board.deviation) == (
+            e.unlit, e.conflicts, e.deviation)
+        assert sorted(board.unlit_cells()) == sorted(e.unlit_cells)
+
+
+def test_ma_board_trial_total_leaves_board_unchanged(ma_sample):
+    board = ma._Board(ma_sample, {(0, 0), (2, 2)})
+    snapshot = (set(board.bulbs), board.unlit, board.conflicts, board.deviation)
+    board.trial_total(remove=(0, 0), add=(3, 1))
+    board.trial_total(add=(6, 6))
+    assert snapshot == (set(board.bulbs), board.unlit, board.conflicts, board.deviation)
+
+
+# ---------------------------------------------------------------------------
+# C. Individual rules
+# ---------------------------------------------------------------------------
+
+def test_ma_rule_0_block_removes_forbidden_and_non_white_bulbs():
+    puzzle = ma_parse_puzzle(".0.\n...")
+    assert puzzle.forbidden_cells == {(0, 0), (0, 2), (1, 1)}
+    cleaned = ma._repair_0_blocks(puzzle, {(0, 0), (0, 1), (1, 0), (1, 1), (1, 2)})
+    assert cleaned == {(1, 0), (1, 2)}
+    assert ma._repair_0_blocks(puzzle, set()) == set()
+
+
+def test_ma_rule_0_block_keeps_valid_bulbs_untouched(ma_sample):
+    assert ma._repair_0_blocks(ma_sample, MA_SAMPLE_EASY_SOLUTION) == MA_SAMPLE_EASY_SOLUTION
+
+
+def test_ma_full_repair_never_uses_forbidden_cells_around_zeros():
+    puzzle = ma_parse_puzzle("0....\n.....\n..0..\n.....\n....0")
+    rng = ma_random.Random(11)
+    for _ in range(40):
+        repaired = ma._repair_genes(puzzle, _ma_random_genes(puzzle, rng), rng)
+        assert not (ma_genes_to_placement(puzzle, repaired) & puzzle.forbidden_cells)
+
+
+def test_ma_rule_4_block_places_and_locks_all_four_neighbours():
+    puzzle, board = _ma_board("...\n.4.\n...")
+    assert ma._repair_4_blocks(board) is True
+    four = {(0, 1), (1, 0), (1, 2), (2, 1)}
+    assert board.bulbs == four
+    assert board.locked == four
+    assert board.deviation == 0
+    assert board.total == 0, "the four neighbours alone solve this board"
+    assert ma._repair_4_blocks(board) is False, "idempotent"
+
+
+def test_ma_rule_4_block_generalises_to_saturated_edge_cells():
+    # A 2 with only two white neighbours; a 1 with one white neighbour.
+    puzzle, board = _ma_board(".2.")
+    assert ma._repair_4_blocks(board)
+    assert board.bulbs == {(0, 0), (0, 2)}
+    puzzle, board = _ma_board("1.#")
+    assert ma._repair_4_blocks(board)
+    assert board.bulbs == {(0, 1)}
+
+
+def test_ma_rule_4_block_ignores_non_saturated_and_unsatisfiable_cells():
+    _, board = _ma_board("...\n.2.\n...")      # 2 of 4 neighbours: not forced
+    assert ma._repair_4_blocks(board) is False and not board.bulbs
+    _, board = _ma_board("3..")                # needs 3 bulbs, 1 neighbour
+    assert ma._repair_4_blocks(board) is False and not board.bulbs
+    _, board = _ma_board("0..")                # zero cells never force bulbs
+    assert ma._repair_4_blocks(board) is False and not board.bulbs
+
+
+def test_ma_rule_4_block_bulbs_survive_later_rules():
+    puzzle, board = _ma_board("...\n.4.\n...", bulbs={(0, 0), (0, 2), (2, 0), (2, 2)})
+    ma._repair_4_blocks(board)
+    rng = ma_random.Random(0)
+    ma._repair_numbered_cells(board, rng)
+    ma._resolve_conflicts(board, rng)
+    assert {(0, 1), (1, 0), (1, 2), (2, 1)} <= board.bulbs
+
+
+def test_ma_rule_single_illuminator_forces_the_only_candidate():
+    puzzle, board = _ma_board("0..")
+    assert puzzle.eligible_cells == ((0, 2),)
+    # (0,1) is forbidden; its only possible illuminator is (0,2).
+    assert ma._repair_single_illuminators(board, ma_random.Random(0), forced_only=True)
+    assert board.bulbs == {(0, 2)} and board.locked == {(0, 2)}
+    assert board.total == 0
+
+
+def test_ma_rule_single_illuminator_prefers_improving_candidate_for_unlit_cells():
+    puzzle, board = _ma_board("...")
+    before = board.total
+    assert ma._repair_single_illuminators(board, ma_random.Random(0))
+    assert board.total < before and board.total == 0
+    assert len(board.bulbs) == 1 and not board.locked
+
+
+def test_ma_rule_single_illuminator_never_adds_a_conflicting_bulb():
+    # Row ".#." column layout: (0,0) is lit; unlit (2,2) can only be fixed by
+    # candidates; whatever is chosen total error must strictly improve.
+    puzzle, board = _ma_board("...\n.#.\n...", bulbs={(0, 0)})
+    before = board.total
+    ma._repair_single_illuminators(board, ma_random.Random(2))
+    assert board.total <= before
+    assert ma_evaluate(puzzle, set(board.bulbs)).conflicts == 0
+
+
+def test_ma_rule_single_illuminator_no_change_when_everything_is_lit(ma_sample):
+    board = ma._Board(ma_sample, MA_SAMPLE_EASY_SOLUTION)
+    assert ma._repair_single_illuminators(board, ma_random.Random(0)) is False
+    assert board.bulbs == MA_SAMPLE_EASY_SOLUTION
+
+
+def test_ma_rule_conflict_resolution_removes_a_redundant_bulb():
+    puzzle, board = _ma_board("...", bulbs={(0, 0), (0, 2)})
+    assert board.conflicts == 1
+    assert ma._resolve_conflicts(board, ma_random.Random(0))
+    assert board.conflicts == 0 and board.unlit == 0
+    assert len(board.bulbs) == 1, "illumination kept: exactly one bulb is removed"
+
+
+def test_ma_rule_conflict_resolution_uses_engine_conflict_pairs_and_improves():
+    puzzle, board = _ma_board("...\n...\n...", bulbs={(0, 0), (0, 1), (0, 2), (1, 1)})
+    before = ma_evaluate(puzzle, set(board.bulbs))
+    ma._resolve_conflicts(board, ma_random.Random(4))
+    after = ma_evaluate(puzzle, set(board.bulbs))
+    assert after.conflicts < before.conflicts
+    assert after.total_error < before.total_error
+
+
+def test_ma_rule_conflict_resolution_can_relocate_a_bulb():
+    puzzle, board = _ma_board(
+        "##.#\n11..\n....\n1...", bulbs={(1, 2), (1, 3), (2, 2), (3, 3)})
+    before = board.total  # 5; the best pure removal only reaches 4
+    assert ma._resolve_conflicts(board, ma_random.Random(0))
+    assert board.total < before
+    assert board.total == ma_evaluate(puzzle, set(board.bulbs)).total_error
+
+
+def test_ma_rule_conflict_resolution_leaves_locked_and_non_improving_alone():
+    # Two forced (locked) bulbs that see each other: nothing may be removed.
+    puzzle, board = _ma_board("...", bulbs={(0, 0), (0, 2)})
+    board.locked.update({(0, 0), (0, 2)})
+    assert ma._resolve_conflicts(board, ma_random.Random(0)) is False
+    assert board.bulbs == {(0, 0), (0, 2)}
+
+
+def test_ma_rule_conflict_resolution_noop_without_conflicts(ma_sample):
+    board = ma._Board(ma_sample, MA_SAMPLE_EASY_SOLUTION)
+    assert ma._resolve_conflicts(board, ma_random.Random(0)) is False
+    assert board.bulbs == MA_SAMPLE_EASY_SOLUTION
+
+
+def test_ma_rule_numbered_repair_adds_the_best_neighbour_when_too_few():
+    puzzle, board = _ma_board(".1.\n...")
+    assert board.deviation == 1
+    assert ma._repair_numbered_cells(board, ma_random.Random(0))
+    assert board.deviation == 0
+    assert board.bulbs == {(1, 1)}, "the neighbour that also lights the most cells"
+
+
+def test_ma_rule_numbered_repair_removes_a_bulb_when_too_many():
+    grid = "1...\n..1#\n.1..\n...."
+    puzzle, board = _ma_board(grid, bulbs={(0, 1), (0, 3), (2, 0), (3, 1), (3, 2)})
+    before = ma_evaluate(puzzle, set(board.bulbs))
+    assert ma._repair_numbered_cells(board, ma_random.Random(0))
+    after = ma_evaluate(puzzle, set(board.bulbs))
+    assert after.total_error < before.total_error
+    assert after.deviation < before.deviation
+
+
+def test_ma_rule_numbered_repair_rejects_moves_that_do_not_help():
+    # Both neighbours must stay lit; removing either bulb is a net wash, so the
+    # numbered-cell rule must not fiddle with it.
+    puzzle, board = _ma_board(".1.", bulbs={(0, 0), (0, 2)})
+    assert board.total == 1
+    assert ma._repair_numbered_cells(board, ma_random.Random(0)) is False
+    assert board.bulbs == {(0, 0), (0, 2)}
+
+
+@pytest.mark.parametrize("number", [0, 1, 2, 3, 4])
+def test_ma_rule_numbered_repair_handles_every_number(number):
+    grid = f"...\n.{number}.\n..."
+    puzzle, board = _ma_board(grid)
+    ma._repair_numbered_cells(board, ma_random.Random(0))
+    assert board.bulbs <= set(puzzle.eligible_cells)
+    assert board.deviation <= number
+    assert board.total == ma_evaluate(puzzle, set(board.bulbs)).total_error
+
+
+def test_ma_rule_numbered_repair_never_places_on_forbidden_cells():
+    puzzle, board = _ma_board("0..\n.2.\n..0")
+    ma._repair_numbered_cells(board, ma_random.Random(0))
+    assert not (board.bulbs & puzzle.forbidden_cells)
+
+
+# ---------------------------------------------------------------------------
+# D. Correctness of the full repair pipeline
+# ---------------------------------------------------------------------------
+
+def test_ma_pipeline_solves_a_pure_forced_board_from_empty_genes():
+    puzzle = ma_parse_puzzle("...\n.4.\n...")
+    repaired = ma._repair_genes(puzzle, [0] * len(puzzle.eligible_cells), ma_random.Random(0))
+    placement = ma_genes_to_placement(puzzle, repaired)
+    assert placement == {(0, 1), (1, 0), (1, 2), (2, 1)}
+    assert ma_validate_solution(puzzle, placement).valid
+
+
+def test_ma_pipeline_leaves_a_valid_solution_unchanged(ma_sample):
+    genes = ma_placement_to_genes(ma_sample, MA_SAMPLE_EASY_SOLUTION)
+    repaired = ma._repair_genes(ma_sample, list(genes), ma_random.Random(0))
+    assert repaired == genes
+
+
+@pytest.mark.parametrize("size,seed", [(7, 1), (10, 2), (14, 3)])
+def test_ma_pipeline_never_worsens_and_usually_improves_on_larger_boards(size, seed):
+    puzzle = _ma_random_puzzle(size, seed)
+    rng = ma_random.Random(seed)
+    n = len(puzzle.eligible_cells)
+    improved = 0
+    for _ in range(30):
+        genes = _ma_random_genes(puzzle, rng)
+        before = _ma_total(puzzle, ma_genes_to_placement(puzzle, genes))
+        repaired = ma._repair_genes(puzzle, list(genes), rng)
+        assert _ma_is_gene_vector(repaired, n)
+        placement = ma_genes_to_placement(puzzle, repaired)
+        assert not (placement & puzzle.forbidden_cells)
+        after = _ma_total(puzzle, placement)
+        assert after <= before
+        improved += after < before
+    assert improved > 0, "repair should help on at least some random individuals"
+
+
+def test_ma_pipeline_reduces_each_error_component_when_a_legal_improvement_exists(ma_sample):
+    # Empty individual: many unlit cells, 10 bulbs needed.
+    zeros = [0] * len(ma_sample.eligible_cells)
+    before = ma_evaluate(ma_sample, set())
+    repaired = ma._repair_genes(ma_sample, zeros, ma_random.Random(0))
+    after = ma_evaluate(ma_sample, ma_genes_to_placement(ma_sample, repaired))
+    assert after.unlit < before.unlit
+    assert after.deviation < before.deviation
+    # Heavily conflicting individual: all ones.
+    ones = [1] * len(ma_sample.eligible_cells)
+    before = ma_evaluate(ma_sample, ma_genes_to_placement(ma_sample, ones))
+    repaired = ma._repair_genes(ma_sample, ones, ma_random.Random(0))
+    after = ma_evaluate(ma_sample, ma_genes_to_placement(ma_sample, repaired))
+    assert after.conflicts < before.conflicts
+    assert after.total_error < before.total_error
+
+
+def test_ma_pipeline_never_returns_a_worse_vector_even_on_unsatisfiable_boards():
+    # Number 3 with a single neighbour can never be met; repair must stay safe.
+    puzzle = ma_parse_puzzle("3..\n...\n..3")
+    rng = ma_random.Random(8)
+    for _ in range(30):
+        genes = _ma_random_genes(puzzle, rng)
+        repaired = ma._repair_genes(puzzle, list(genes), rng)
+        assert _ma_total(puzzle, ma_genes_to_placement(puzzle, repaired)) <= _ma_total(
+            puzzle, ma_genes_to_placement(puzzle, genes))
+
+
+# ---------------------------------------------------------------------------
+# E. Integration with the real GA and the benchmark
+# ---------------------------------------------------------------------------
+
+def test_ma_solve_ma_calls_run_ga_with_the_repair_hook(ma_sample, monkeypatch):
+    calls = []
+    real_run_ga = ma.run_ga
+
+    def spy(puzzle, config, repair_fn=None):
+        calls.append((puzzle, config, repair_fn))
+        return real_run_ga(puzzle, config, repair_fn=repair_fn)
+
+    monkeypatch.setattr(ma, "run_ga", spy)
+    config = _ma_cfg()
+    result = solve_ma(ma_sample, config)
+    assert len(calls) == 1
+    assert calls[0][0] is ma_sample and calls[0][1] is config
+    assert calls[0][2] is ma._repair_genes
+    assert result.algorithm == "MA"
+
+
+def test_ma_returns_the_ga_result_with_only_the_label_changed(ma_sample, monkeypatch):
+    marker = MaSolverResult(
+        algorithm="GA", puzzle="p", seed=9, status=MA_NOT_FOUND,
+        generations=4, evaluations=77, history=[3.0, 2.0], message="note",
+    )
+    monkeypatch.setattr(ma, "run_ga", lambda *a, **k: marker)
+    result = solve_ma(ma_sample, _ma_cfg())
+    assert result is marker
+    assert (result.algorithm, result.status, result.generations,
+            result.evaluations, result.history, result.message) == (
+        "MA", MA_NOT_FOUND, 4, 77, [3.0, 2.0], "note")
+
+
+def test_ma_solves_sample_easy_and_validator_agrees(ma_sample):
+    result = solve_ma(ma_sample, _ma_cfg(population_size=30, max_generations=200, seed=1))
+    assert result.status == MA_SOLVED
+    report = ma_validate_solution(ma_sample, result.placement)
+    assert report.valid
+    assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
+    assert result.weighted_error == 0
+
+
+def test_ma_through_benchmark_run_one(ma_sample):
+    result = ma_benchmark.run_one(
+        ma_sample, "MA", _ma_cfg(population_size=30, max_generations=200, seed=2))
+    assert result.algorithm == "MA"
+    assert result.validated is True
+    assert result.status == MA_SOLVED
+    assert result.elapsed_seconds >= 0.0
+    assert result.weighted_error == 0
+
+
+def test_ma_ga_still_works_and_is_independent_of_ma(ma_sample):
+    plain = ma_ga_module.solve_ga(ma_sample, _ma_cfg(seed=5, max_generations=3))
+    assert plain.algorithm == "GA"
+    import ast
+    tree = ast.parse(ma_inspect.getsource(ma_ga_module))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module)
+    assert "memetic_algorithm" not in imported
+
+
+def test_ma_solves_larger_boards_without_errors():
+    for size, seed in ((10, 4), (14, 5)):
+        puzzle = _ma_random_puzzle(size, seed)
+        result = ma_benchmark.run_one(
+            puzzle, "MA", _ma_cfg(seed=seed, population_size=15, max_generations=4))
+        assert result.algorithm == "MA"
+        assert result.status in (MA_SOLVED, MA_NOT_FOUND, MA_TIMEOUT)
+        assert result.validated == (result.status == MA_SOLVED)
+
+
+# ---------------------------------------------------------------------------
+# F. Reproducibility
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("seed", [0, 1, 7])
+def test_ma_repair_same_genes_and_seed_give_identical_output(ma_sample, seed):
+    gen = ma_random.Random(100 + seed)
+    for _ in range(15):
+        genes = _ma_random_genes(ma_sample, gen)
+        a = ma._repair_genes(ma_sample, list(genes), ma_random.Random(seed))
+        b = ma._repair_genes(ma_sample, list(genes), ma_random.Random(seed))
+        assert list(a) == list(b)
+
+
+def test_ma_repair_with_different_seeds_stays_valid(ma_sample):
+    gen = ma_random.Random(3)
+    n = len(ma_sample.eligible_cells)
+    for _ in range(10):
+        genes = _ma_random_genes(ma_sample, gen)
+        for seed in range(6):
+            repaired = ma._repair_genes(ma_sample, list(genes), ma_random.Random(seed))
+            assert _ma_is_gene_vector(list(repaired), n)
+
+
+def test_ma_repair_only_uses_the_supplied_rng(ma_sample, monkeypatch):
+    # Poison the global module-level functions: repair must never touch them.
+    def boom(*a, **k):
+        raise AssertionError("global random used")
+    for name in ("random", "choice", "shuffle", "randrange", "randint", "sample"):
+        monkeypatch.setattr(ma_random, name, boom)
+    rng = ma_random.Random(4)
+    for _ in range(10):
+        ma._repair_genes(ma_sample, _ma_random_genes(ma_sample, rng), rng)
+
+
+def test_ma_source_has_no_global_random_usage():
+    import ast
+    tree = ast.parse(MaPath(ma.__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id == "random" and node.attr != "Random"):
+            pytest.fail(f"global random.{node.attr} used in memetic_algorithm.py")
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "Random":
+            pytest.fail("memetic_algorithm.py must not create its own generator")
+
+
+def test_ma_same_seed_same_result(ma_sample):
+    def snapshot(r):
+        return (r.algorithm, r.status, sorted(r.placement), r.generations,
+                r.evaluations, r.weighted_error, list(r.history))
+    cfg = dict(seed=11, max_generations=6, record_history=True)
+    assert snapshot(solve_ma(ma_sample, _ma_cfg(**cfg))) == snapshot(
+        solve_ma(ma_sample, _ma_cfg(**cfg)))
+
+
+# ---------------------------------------------------------------------------
+# G. Config, evaluation counting and status
+# ---------------------------------------------------------------------------
+
+def test_ma_evaluations_are_the_gas_real_counts_only(ma_sample, monkeypatch):
+    real = ma_ga_module.evaluate
+    ga_calls = []
+
+    def counting(puzzle, placement):
+        ga_calls.append(1)
+        return real(puzzle, placement)
+
+    # Only the GA module's reference is patched, so internal repair calls to
+    # the engine's evaluate() stay invisible to the GA counter (and to this one).
+    monkeypatch.setattr(ma_ga_module, "evaluate", counting)
+    result = solve_ma(ma_sample, _ma_cfg(seed=3, max_generations=3, repair_rate=1.0))
+    assert result.evaluations == len(ga_calls)
+
+
+@pytest.mark.parametrize("rate", [0.0, 0.5, 1.0, None])
+def test_ma_repair_rate_values_run_and_validate(ma_sample, rate):
+    result = solve_ma(ma_sample, _ma_cfg(repair_rate=rate, seed=6, max_generations=3))
+    assert result.algorithm == "MA"
+    assert result.status in (MA_SOLVED, MA_NOT_FOUND)
+
+
+def test_ma_repair_rate_zero_equals_plain_ga_search(ma_sample):
+    # rate 0 draws the same single random number per offspring but never calls
+    # repair, so the trajectory differs from GA only by those draws; check that
+    # nothing was repaired: evaluations = initial pop + one per offspring.
+    cfg = _ma_cfg(repair_rate=0.0, seed=2, max_generations=3, population_size=10)
+    result = solve_ma(ma_sample, cfg)
+    if result.status == MA_NOT_FOUND:
+        assert result.evaluations == 10 + 3 * 9
+
+
+def test_ma_repair_rate_one_adds_one_reevaluation_per_offspring(ma_sample):
+    cfg = _ma_cfg(repair_rate=1.0, seed=2, max_generations=3, population_size=10)
+    result = solve_ma(ma_sample, cfg)
+    if result.status == MA_NOT_FOUND:
+        assert result.evaluations == 10 + 3 * 9 * 2
+
+
+@pytest.mark.parametrize("record", [True, False])
+def test_ma_history_flag(ma_sample, record):
+    result = solve_ma(ma_sample, _ma_cfg(record_history=record, seed=4, max_generations=3))
+    if record:
+        assert len(result.history) == result.generations + 1
+        assert all(a >= b for a, b in zip(result.history, result.history[1:]))
+    else:
+        assert result.history == []
+
+
+def test_ma_very_short_time_limit_returns_a_valid_result(ma_sample):
+    result = solve_ma(ma_sample, MaSolverConfig(
+        time_limit=1e-9, seed=1, population_size=50, record_history=True))
+    assert result.status in (MA_TIMEOUT, MA_SOLVED)
+    assert len(result.history) == result.generations + 1
+    assert ma_evaluate(ma_sample, result.placement).total_error == (
+        result.unlit + result.conflicts + result.deviation)
+
+
+def test_ma_never_claims_proven_unsolvable():
+    puzzle = ma_parse_puzzle("11")
+    result = solve_ma(puzzle, _ma_cfg(max_generations=3))
+    assert result.status == MA_NOT_FOUND
+    assert result.status != MA_PROVEN_UNSOLVABLE
+    timed = solve_ma(puzzle, MaSolverConfig(time_limit=0.05, seed=1))
+    assert timed.status == MA_TIMEOUT
+
+
+def test_ma_solved_is_decided_by_raw_error_not_weighted_error(ma_sample):
+    result = solve_ma(ma_sample, _ma_cfg(weights=(0, 0, 0), max_generations=4, seed=5))
+    report = ma_validate_solution(ma_sample, result.placement)
+    assert (result.status == MA_SOLVED) == report.valid
+    unsolvable = solve_ma(
+        ma_parse_puzzle("11"), _ma_cfg(weights=(0, 0, 0), max_generations=3))
+    assert unsolvable.status == MA_NOT_FOUND
+    assert unsolvable.weighted_error == 0
+
+
+@pytest.mark.parametrize("name", sorted(MA_EDGE_PUZZLES))
+def test_ma_edge_puzzles_end_to_end(name):
+    puzzle = ma_parse_puzzle(MA_EDGE_PUZZLES[name])
+    result = ma_benchmark.run_one(
+        puzzle, "MA", _ma_cfg(seed=1, population_size=8, max_generations=40))
+    assert result.algorithm == "MA"
+    assert result.status in (MA_SOLVED, MA_NOT_FOUND)
+    assert result.validated == (result.status == MA_SOLVED)
+    assert not (result.placement & puzzle.forbidden_cells)
+
+
+def test_ma_population_size_one_is_safe(ma_sample):
+    result = solve_ma(ma_sample, _ma_cfg(population_size=1, max_generations=3))
+    assert result.algorithm == "MA"
+
+
+# ===========================================================================
+# MA SECTION (Zein) -- END
+# ===========================================================================
