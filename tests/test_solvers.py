@@ -797,6 +797,14 @@ def _bt_cfg(**overrides):
     return BtSolverConfig(**params)
 
 
+def _bt_assert_errors_match_engine(puzzle, result):
+    breakdown = bt_evaluate(puzzle, result.placement)
+    assert (result.unlit, result.conflicts, result.deviation) == (
+        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
+    )
+    return breakdown
+
+
 # ---------------------------------------------------------------------------
 # Contract & empty-placement / zero-white edge cases
 # ---------------------------------------------------------------------------
@@ -877,6 +885,27 @@ def test_bt_solves_small_and_branching_puzzles(grid_text):
     assert result.placement <= set(puzzle.eligible_cells)
 
 
+def test_bt_solves_puzzle_requiring_backtracking_and_distant_illumination():
+    # This 5x5 board exercises backtracking across interacting numbered clues.
+    backtracking_puzzle = bt_parse_puzzle("0....\n...1#\n.....\n.3...\n...2.")
+    bt_result = solve_backtracking(backtracking_puzzle, _bt_cfg())
+
+    assert bt_result.status == BT_SOLVED
+    assert bt_result.backtracks > 0
+    assert (bt_result.unlit, bt_result.conflicts, bt_result.deviation) == (0, 0, 0)
+    assert bt_validate_solution(backtracking_puzzle, bt_result.placement).valid
+    assert not (bt_result.placement & backtracking_puzzle.forbidden_cells)
+
+    # Only (0, 3) is eligible; it must illuminate forbidden (0, 1) across (0, 2).
+    corridor_puzzle = bt_parse_puzzle("0....\n#00#0")
+    corridor_result = solve_backtracking(corridor_puzzle, _bt_cfg())
+
+    assert corridor_result.status == BT_SOLVED
+    assert corridor_result.placement == {(0, 3)}
+    assert bt_validate_solution(corridor_puzzle, corridor_result.placement).valid
+    assert not (corridor_result.placement & corridor_puzzle.forbidden_cells)
+
+
 def test_bt_solves_sample_easy(bt_sample_easy):
     result = solve_backtracking(bt_sample_easy, _bt_cfg(seed=42))
 
@@ -920,11 +949,8 @@ def test_bt_proves_unsolvable_puzzles(grid_text):
     assert result.weighted_error is None
     assert result.evaluations >= 1
     assert result.message
-    breakdown = bt_evaluate(puzzle, result.placement)
+    breakdown = _bt_assert_errors_match_engine(puzzle, result)
     assert breakdown.total_error > 0
-    assert (result.unlit, result.conflicts, result.deviation) == (
-        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
-    )
     assert not bt_validate_solution(puzzle, result.placement).valid
     assert result.placement <= set(puzzle.eligible_cells)
 
@@ -967,10 +993,7 @@ def test_bt_timeout_stops_cleanly_and_returns_evaluated_best_placement(monkeypat
     assert result.evaluations >= 1
     assert len(result.placement) >= 1
     assert result.placement <= set(puzzle.eligible_cells)
-    breakdown = bt_evaluate(puzzle, result.placement)
-    assert (result.unlit, result.conflicts, result.deviation) == (
-        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
-    )
+    _bt_assert_errors_match_engine(puzzle, result)
     assert result.conflicts == 0
     assert result.unlit < len(puzzle.white_cells)
 
@@ -986,10 +1009,7 @@ def test_bt_timeout_on_unsolvable_puzzle_never_claims_proven_unsolvable(monkeypa
 
     assert result.status == BT_TIMEOUT
     assert result.status != BT_PROVEN_UNSOLVABLE
-    breakdown = bt_evaluate(puzzle, result.placement)
-    assert (result.unlit, result.conflicts, result.deviation) == (
-        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
-    )
+    _bt_assert_errors_match_engine(puzzle, result)
 
 
 def test_bt_solved_beats_timeout_on_empty_placement_puzzle(monkeypatch):
@@ -1005,6 +1025,47 @@ def test_bt_solved_beats_timeout_on_empty_placement_puzzle(monkeypatch):
     assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
 
 
+def test_bt_solved_during_propagation_beats_subsequent_timeout(monkeypatch):
+    # On "1.", root seeds both numbered and illumination queues with index 0.
+    # Popping the first entry places (0, 1) and solves the board; expiring the
+    # clock afterward must NOT discard the already-found valid solution.
+    puzzle = bt_parse_puzzle("1.")
+    monkeypatch.setattr(
+        bt.time, "perf_counter", _bt_stepping_clock([0.0, 0.1, 0.2, 100.0])
+    )
+
+    result = solve_backtracking(puzzle, _bt_cfg(time_limit=1.0, max_nodes=1))
+
+    assert result.status == BT_SOLVED
+    assert result.placement == {(0, 1)}
+    assert (result.unlit, result.conflicts, result.deviation) == (0, 0, 0)
+    assert bt_validate_solution(puzzle, result.placement).valid
+
+
+def test_bt_limit_precedence_between_time_limit_and_max_nodes(monkeypatch):
+    puzzle = bt_parse_puzzle(".....\n.....\n.....\n.....\n.....")
+
+    # Clock expires before max_nodes is reached -> TIMEOUT wins.
+    monkeypatch.setattr(
+        bt.time, "perf_counter", _bt_stepping_clock([0.0, 0.1, 5.0])
+    )
+    timeout_res = solve_backtracking(
+        puzzle, _bt_cfg(time_limit=1.0, max_nodes=10)
+    )
+    assert timeout_res.status == BT_TIMEOUT
+    assert timeout_res.nodes < 10
+
+    # Node budget exhausted while time remains -> NOT_FOUND wins.
+    monkeypatch.setattr(
+        bt.time, "perf_counter", _bt_stepping_clock([0.0, 0.1, 0.2, 0.3])
+    )
+    node_res = solve_backtracking(
+        puzzle, _bt_cfg(time_limit=10.0, max_nodes=2)
+    )
+    assert node_res.status == BT_NOT_FOUND
+    assert node_res.nodes == 2
+
+
 @pytest.mark.parametrize("node_limit", [1, 2, 3])
 def test_bt_respects_max_nodes_and_returns_not_found(node_limit):
     puzzle = bt_parse_puzzle(".....\n.....\n.....\n.....\n.....")
@@ -1017,10 +1078,7 @@ def test_bt_respects_max_nodes_and_returns_not_found(node_limit):
     assert result.weighted_error is None
     assert result.evaluations >= 1
     assert result.placement <= set(puzzle.eligible_cells)
-    breakdown = bt_evaluate(puzzle, result.placement)
-    assert (result.unlit, result.conflicts, result.deviation) == (
-        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
-    )
+    _bt_assert_errors_match_engine(puzzle, result)
     assert result.conflicts == 0
     if node_limit >= 2:
         assert len(result.placement) >= 1
@@ -1034,10 +1092,7 @@ def test_bt_max_nodes_on_unsolvable_puzzle_never_claims_proven_unsolvable():
     assert result.status == BT_NOT_FOUND
     assert result.status != BT_PROVEN_UNSOLVABLE
     assert result.nodes == 1
-    breakdown = bt_evaluate(puzzle, result.placement)
-    assert (result.unlit, result.conflicts, result.deviation) == (
-        breakdown.unlit, breakdown.conflicts, breakdown.deviation,
-    )
+    _bt_assert_errors_match_engine(puzzle, result)
 
 
 # ---------------------------------------------------------------------------
@@ -1077,6 +1132,45 @@ def test_bt_deterministic_and_does_not_touch_global_random(bt_sample_easy):
     before = bt_random.getstate()
     solve_backtracking(bt_sample_easy, config)
     assert bt_random.getstate() == before
+
+
+def test_bt_preserves_puzzle_immutability(bt_sample_easy):
+    before_fields = (
+        bt_sample_easy.rows,
+        bt_sample_easy.cols,
+        bt_sample_easy.name,
+        bt_sample_easy.difficulty,
+        bt_sample_easy.expected,
+        bt_sample_easy.raw_grid,
+        bt_sample_easy.white_cells,
+        bt_sample_easy.numbered_cells,
+        bt_sample_easy.h_segments,
+        bt_sample_easy.v_segments,
+        bt_sample_easy.forbidden_cells,
+        bt_sample_easy.eligible_cells,
+    )
+    before_h_idx = dict(bt_sample_easy._h_seg_index)
+    before_v_idx = dict(bt_sample_easy._v_seg_index)
+
+    solve_backtracking(bt_sample_easy, _bt_cfg())
+
+    after_fields = (
+        bt_sample_easy.rows,
+        bt_sample_easy.cols,
+        bt_sample_easy.name,
+        bt_sample_easy.difficulty,
+        bt_sample_easy.expected,
+        bt_sample_easy.raw_grid,
+        bt_sample_easy.white_cells,
+        bt_sample_easy.numbered_cells,
+        bt_sample_easy.h_segments,
+        bt_sample_easy.v_segments,
+        bt_sample_easy.forbidden_cells,
+        bt_sample_easy.eligible_cells,
+    )
+    assert after_fields == before_fields
+    assert bt_sample_easy._h_seg_index == before_h_idx
+    assert bt_sample_easy._v_seg_index == before_v_idx
 
 
 def test_bt_module_has_clean_dependencies_and_no_random():

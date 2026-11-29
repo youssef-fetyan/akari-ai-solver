@@ -21,9 +21,10 @@ Planned contents (names only; see CONTRACTS.md C6):
 Algorithm overview
 ------------------
 1. Precompute read-only per-run adjacency and visibility indices directly from
-   the immutable ``Puzzle`` fields and ``puzzle_engine.visible_cells``.
-   Cells in ``puzzle.forbidden_cells`` (adjacent to ``0``-cells) are ruled out
-   permanently before search begins.
+   the immutable ``Puzzle`` fields (``white_cells``, ``numbered_cells``,
+   ``eligible_cells``) and ``puzzle_engine.visible_cells``. Any white cell
+   outside ``puzzle.eligible_cells`` (i.e., in ``puzzle.forbidden_cells``) is
+   ruled out permanently before search begins.
 2. Perform complete binary-branching DFS with an exact undo trail:
    - **Safe constraint-based pruning** (never discards a valid solution):
      * Segment conflicts: placing a bulb rules out every other eligible cell in
@@ -56,6 +57,7 @@ Algorithm overview
 """
 from __future__ import annotations
 
+from enum import IntEnum
 import time
 from typing import Optional
 
@@ -69,14 +71,20 @@ from solver_types import (
     SolverResult,
 )
 
-# Cell states over puzzle.white_cells indices.
-_UNDECIDED = 0
-_BULB = 1
-_RULED_OUT = 2
 
-# Undo-trail action tags.
-_TRAIL_BULB = 1
-_TRAIL_RULE_OUT = 2
+class _CellState(IntEnum):
+    """Per-cell assignment state over puzzle.white_cells indices."""
+
+    UNDECIDED = 0
+    BULB = 1
+    RULED_OUT = 2
+
+
+class _TrailAction(IntEnum):
+    """Reversible state transition recorded on the undo trail."""
+
+    BULB = 1
+    RULED_OUT = 2
 
 
 class _StopSearch(Exception):
@@ -98,10 +106,10 @@ class _BacktrackingSolver:
 
         # Read-only indexed structures derived from the immutable Puzzle.
         self._white_cells = puzzle.white_cells
-        num_whites = len(self._white_cells)
+        white_count = len(self._white_cells)
         cell_to_wi = {cell: idx for idx, cell in enumerate(self._white_cells)}
-        forbidden = puzzle.forbidden_cells
-        is_eligible = [cell not in forbidden for cell in self._white_cells]
+        eligible_set = set(puzzle.eligible_cells)
+        is_eligible = [cell in eligible_set for cell in self._white_cells]
 
         vis_whites: list[tuple[int, ...]] = []
         vis_eligible: list[tuple[int, ...]] = []
@@ -116,11 +124,11 @@ class _BacktrackingSolver:
         self._vis_whites = tuple(vis_whites)
         self._vis_eligible = tuple(vis_eligible)
 
-        num_required: list[int] = []
-        num_adj: list[tuple[int, ...]] = []
-        adj_numbered_lists: list[list[int]] = [[] for _ in range(num_whites)]
+        numbered_required: list[int] = []
+        numbered_adj: list[tuple[int, ...]] = []
+        adj_numbered_lists: list[list[int]] = [[] for _ in range(white_count)]
         for ni, nc in enumerate(puzzle.numbered_cells):
-            num_required.append(nc.number)
+            numbered_required.append(nc.number)
             elig_adj = tuple(
                 sorted(
                     cell_to_wi[adj]
@@ -128,29 +136,32 @@ class _BacktrackingSolver:
                     if is_eligible[cell_to_wi[adj]]
                 )
             )
-            num_adj.append(elig_adj)
+            numbered_adj.append(elig_adj)
             for wi in elig_adj:
                 adj_numbered_lists[wi].append(ni)
 
-        self._num_required = tuple(num_required)
-        self._num_adj = tuple(num_adj)
+        self._numbered_required = tuple(numbered_required)
+        self._numbered_adj = tuple(numbered_adj)
         self._adj_numbered = tuple(tuple(lst) for lst in adj_numbered_lists)
 
         # Mutable search state (reverted cleanly via _trail).
         self._cell_state = [
-            _UNDECIDED if elig else _RULED_OUT for elig in is_eligible
+            _CellState.UNDECIDED if elig else _CellState.RULED_OUT
+            for elig in is_eligible
         ]
-        self._lit_count = [0] * num_whites
-        self._unlit_count = num_whites
+        self._lit_count = [0] * white_count
+        self._unlit_count = white_count
         self._avail_illum = [len(cands) for cands in self._vis_eligible]
 
-        num_numbered = len(self._num_required)
-        self._num_placed = [0] * num_numbered
-        self._num_avail = [len(adj) for adj in self._num_adj]
-        self._shortfall = sum(self._num_required)
+        numbered_count = len(self._numbered_required)
+        self._numbered_placed = [0] * numbered_count
+        self._numbered_avail = [len(adj) for adj in self._numbered_adj]
+        self._shortfall = sum(self._numbered_required)
 
         self._placement: set[tuple[int, int]] = set()
-        self._trail: list[tuple[int, int]] = []
+        self._trail: list[tuple[_TrailAction, int]] = []
+        self._numbered_queue: list[int] = []
+        self._illum_queue: list[int] = []
 
         # Best conflict-free legal partial placement found so far.
         self._best_placement: set[tuple[int, int]] = set()
@@ -160,6 +171,9 @@ class _BacktrackingSolver:
         self.nodes = 0
         self.backtracks = 0
         self.evaluations = 0
+
+    def _is_solved_state(self) -> bool:
+        return self._unlit_count == 0 and self._shortfall == 0
 
     def _check_time(self) -> None:
         if time.perf_counter() >= self._deadline:
@@ -184,25 +198,20 @@ class _BacktrackingSolver:
             self._best_score = score
             self._best_placement = set(self._placement)
 
-    def _rule_out(
-        self,
-        cell_idx: int,
-        num_queue: list[int],
-        illum_queue: list[int],
-    ) -> bool:
+    def _rule_out(self, cell_idx: int) -> bool:
         """Mark an eligible cell unavailable for bulbs; return False on conflict.
 
         Always completes all counter updates before returning so ``_undo`` is
         an exact inverse.
         """
         state = self._cell_state[cell_idx]
-        if state == _RULED_OUT:
+        if state == _CellState.RULED_OUT:
             return True
-        if state == _BULB:
+        if state == _CellState.BULB:
             return False
 
-        self._cell_state[cell_idx] = _RULED_OUT
-        self._trail.append((_TRAIL_RULE_OUT, cell_idx))
+        self._cell_state[cell_idx] = _CellState.RULED_OUT
+        self._trail.append((_TrailAction.RULED_OUT, cell_idx))
 
         ok = True
         for vis_idx in self._vis_whites[cell_idx]:
@@ -212,35 +221,30 @@ class _BacktrackingSolver:
                 if remaining == 0:
                     ok = False
                 elif remaining == 1:
-                    illum_queue.append(vis_idx)
+                    self._illum_queue.append(vis_idx)
 
         for ni in self._adj_numbered[cell_idx]:
-            avail = self._num_avail[ni] - 1
-            self._num_avail[ni] = avail
-            needed = self._num_required[ni] - self._num_placed[ni]
+            avail = self._numbered_avail[ni] - 1
+            self._numbered_avail[ni] = avail
+            needed = self._numbered_required[ni] - self._numbered_placed[ni]
             if avail < needed:
                 ok = False
             elif avail == needed and avail > 0:
-                num_queue.append(ni)
+                self._numbered_queue.append(ni)
 
         return ok
 
-    def _place_bulb(
-        self,
-        cell_idx: int,
-        num_queue: list[int],
-        illum_queue: list[int],
-    ) -> bool:
+    def _place_bulb(self, cell_idx: int) -> bool:
         """Place a bulb on an undecided cell and eliminate segment peers."""
         state = self._cell_state[cell_idx]
-        if state == _BULB:
+        if state == _CellState.BULB:
             return True
-        if state == _RULED_OUT:
+        if state == _CellState.RULED_OUT:
             return False
 
-        self._cell_state[cell_idx] = _BULB
+        self._cell_state[cell_idx] = _CellState.BULB
         self._placement.add(self._white_cells[cell_idx])
-        self._trail.append((_TRAIL_BULB, cell_idx))
+        self._trail.append((_TrailAction.BULB, cell_idx))
 
         ok = True
         for vis_idx in self._vis_whites[cell_idx]:
@@ -250,15 +254,15 @@ class _BacktrackingSolver:
             self._lit_count[vis_idx] += 1
 
         for ni in self._adj_numbered[cell_idx]:
-            self._num_avail[ni] -= 1
-            self._num_placed[ni] += 1
+            self._numbered_avail[ni] -= 1
+            self._numbered_placed[ni] += 1
             self._shortfall -= 1
-            placed = self._num_placed[ni]
-            required = self._num_required[ni]
+            placed = self._numbered_placed[ni]
+            required = self._numbered_required[ni]
             if placed > required:
                 ok = False
-            elif placed == required and self._num_avail[ni] > 0:
-                num_queue.append(ni)
+            elif placed == required and self._numbered_avail[ni] > 0:
+                self._numbered_queue.append(ni)
 
         if not ok:
             return False
@@ -267,7 +271,7 @@ class _BacktrackingSolver:
         for peer_idx in self._vis_eligible[cell_idx]:
             if peer_idx == cell_idx:
                 continue
-            if not self._rule_out(peer_idx, num_queue, illum_queue):
+            if not self._rule_out(peer_idx):
                 return False
 
         return True
@@ -276,12 +280,12 @@ class _BacktrackingSolver:
         """Revert all state transitions recorded since ``trail_mark``."""
         while len(self._trail) > trail_mark:
             action, cell_idx = self._trail.pop()
-            self._cell_state[cell_idx] = _UNDECIDED
-            if action == _TRAIL_RULE_OUT:
+            self._cell_state[cell_idx] = _CellState.UNDECIDED
+            if action == _TrailAction.RULED_OUT:
                 for vis_idx in self._vis_whites[cell_idx]:
                     self._avail_illum[vis_idx] += 1
                 for ni in self._adj_numbered[cell_idx]:
-                    self._num_avail[ni] += 1
+                    self._numbered_avail[ni] += 1
             else:
                 self._placement.remove(self._white_cells[cell_idx])
                 for vis_idx in self._vis_whites[cell_idx]:
@@ -290,35 +294,40 @@ class _BacktrackingSolver:
                     if self._lit_count[vis_idx] == 0:
                         self._unlit_count += 1
                 for ni in self._adj_numbered[cell_idx]:
-                    self._num_avail[ni] += 1
-                    self._num_placed[ni] -= 1
+                    self._numbered_avail[ni] += 1
+                    self._numbered_placed[ni] -= 1
                     self._shortfall += 1
 
-    def _propagate(
-        self, num_queue: list[int], illum_queue: list[int]
-    ) -> bool:
-        """Apply logically forced deductions until fixpoint or contradiction."""
-        while num_queue or illum_queue:
+    def _propagate(self) -> bool:
+        """Apply logically forced deductions until fixpoint or contradiction.
+
+        Short-circuits immediately once ``_is_solved_state()`` holds so stale
+        queue entries cannot trigger a spurious timeout after a valid solution
+        has already been discovered.
+        """
+        while self._numbered_queue or self._illum_queue:
+            if self._is_solved_state():
+                return True
             self._check_time()
-            if num_queue:
-                ni = num_queue.pop()
-                placed = self._num_placed[ni]
-                avail = self._num_avail[ni]
-                required = self._num_required[ni]
+            if self._numbered_queue:
+                ni = self._numbered_queue.pop()
+                placed = self._numbered_placed[ni]
+                avail = self._numbered_avail[ni]
+                required = self._numbered_required[ni]
                 if placed > required or placed + avail < required:
                     return False
                 if placed == required and avail > 0:
-                    for wi in self._num_adj[ni]:
-                        if self._cell_state[wi] == _UNDECIDED:
-                            if not self._rule_out(wi, num_queue, illum_queue):
+                    for wi in self._numbered_adj[ni]:
+                        if self._cell_state[wi] == _CellState.UNDECIDED:
+                            if not self._rule_out(wi):
                                 return False
                 elif placed + avail == required and avail > 0:
-                    for wi in self._num_adj[ni]:
-                        if self._cell_state[wi] == _UNDECIDED:
-                            if not self._place_bulb(wi, num_queue, illum_queue):
+                    for wi in self._numbered_adj[ni]:
+                        if self._cell_state[wi] == _CellState.UNDECIDED:
+                            if not self._place_bulb(wi):
                                 return False
             else:
-                vis_idx = illum_queue.pop()
+                vis_idx = self._illum_queue.pop()
                 if self._lit_count[vis_idx] > 0:
                     continue
                 if self._avail_illum[vis_idx] == 0:
@@ -326,16 +335,21 @@ class _BacktrackingSolver:
                 if self._avail_illum[vis_idx] == 1:
                     sole_candidate: Optional[int] = None
                     for cand in self._vis_eligible[vis_idx]:
-                        if self._cell_state[cand] == _UNDECIDED:
+                        if self._cell_state[cand] == _CellState.UNDECIDED:
                             sole_candidate = cand
                             break
                     if sole_candidate is None:
                         return False
-                    if not self._place_bulb(
-                        sole_candidate, num_queue, illum_queue
-                    ):
+                    if not self._place_bulb(sole_candidate):
                         return False
         return True
+
+    def _apply_and_propagate(self, cell_idx: int, place_bulb: bool) -> bool:
+        """Apply one branching decision and propagate forced consequences."""
+        self._numbered_queue.clear()
+        self._illum_queue.clear()
+        ok = self._place_bulb(cell_idx) if place_bulb else self._rule_out(cell_idx)
+        return ok and self._propagate()
 
     def _newly_lit_count(self, cell_idx: int) -> int:
         """Count how many currently unlit white cells a bulb here would light."""
@@ -359,11 +373,11 @@ class _BacktrackingSolver:
         if self._shortfall > 0:
             best_ni = -1
             best_num_key: Optional[tuple[int, int, int, int]] = None
-            for ni, required in enumerate(self._num_required):
-                needed = required - self._num_placed[ni]
+            for ni, required in enumerate(self._numbered_required):
+                needed = required - self._numbered_placed[ni]
                 if needed <= 0:
                     continue
-                avail = self._num_avail[ni]
+                avail = self._numbered_avail[ni]
                 key = (avail - needed, avail, -needed, ni)
                 if best_num_key is None or key < best_num_key:
                     best_num_key = key
@@ -371,13 +385,14 @@ class _BacktrackingSolver:
 
             best_cell = -1
             best_cand_key: Optional[tuple[int, int, int]] = None
-            for wi in self._num_adj[best_ni]:
-                if self._cell_state[wi] != _UNDECIDED:
+            for wi in self._numbered_adj[best_ni]:
+                if self._cell_state[wi] != _CellState.UNDECIDED:
                     continue
                 unsat_adj = sum(
                     1
                     for adj_ni in self._adj_numbered[wi]
-                    if self._num_placed[adj_ni] < self._num_required[adj_ni]
+                    if self._numbered_placed[adj_ni]
+                    < self._numbered_required[adj_ni]
                 )
                 cand_key = (self._newly_lit_count(wi), unsat_adj, -wi)
                 if best_cand_key is None or cand_key > best_cand_key:
@@ -398,7 +413,7 @@ class _BacktrackingSolver:
         best_cell = -1
         best_illum_key: Optional[tuple[int, int]] = None
         for cand in self._vis_eligible[best_unlit]:
-            if self._cell_state[cand] != _UNDECIDED:
+            if self._cell_state[cand] != _CellState.UNDECIDED:
                 continue
             illum_key = (self._newly_lit_count(cand), -cand)
             if best_illum_key is None or illum_key > best_illum_key:
@@ -408,7 +423,7 @@ class _BacktrackingSolver:
 
     def _search(self) -> Optional[ErrorBreakdown]:
         """Recursive complete DFS over the remaining undecided cells."""
-        if self._unlit_count == 0 and self._shortfall == 0:
+        if self._is_solved_state():
             breakdown = self._evaluate_counted(self._placement)
             if breakdown.total_error == 0:
                 return breakdown
@@ -421,14 +436,7 @@ class _BacktrackingSolver:
         for place_bulb in (True, False):
             self._consume_node()
             mark = len(self._trail)
-            num_queue: list[int] = []
-            illum_queue: list[int] = []
-            if place_bulb:
-                ok = self._place_bulb(branch_cell, num_queue, illum_queue)
-            else:
-                ok = self._rule_out(branch_cell, num_queue, illum_queue)
-
-            if ok and self._propagate(num_queue, illum_queue):
+            if self._apply_and_propagate(branch_cell, place_bulb):
                 self._record_best()
                 solved = self._search()
                 if solved is not None:
@@ -444,7 +452,7 @@ class _BacktrackingSolver:
         # Fast path: puzzle already satisfied by the empty placement (e.g., no
         # white cells and no positive numbered constraints). Checked before the
         # clock so trivially solved boards beat tight time limits.
-        if self._unlit_count == 0 and self._shortfall == 0:
+        if self._is_solved_state():
             breakdown = self._evaluate_counted(set())
             if breakdown.total_error == 0:
                 return self._build_result(
@@ -458,17 +466,17 @@ class _BacktrackingSolver:
             self._consume_node()
 
             # Static feasibility check and initial forced-move seeding.
-            num_queue: list[int] = []
-            illum_queue: list[int] = []
+            self._numbered_queue.clear()
+            self._illum_queue.clear()
             feasible = True
 
-            for ni, required in enumerate(self._num_required):
-                avail = self._num_avail[ni]
+            for ni, required in enumerate(self._numbered_required):
+                avail = self._numbered_avail[ni]
                 if avail < required:
                     feasible = False
                     break
                 if avail == required and avail > 0:
-                    num_queue.append(ni)
+                    self._numbered_queue.append(ni)
 
             if feasible:
                 for wi, avail in enumerate(self._avail_illum):
@@ -476,9 +484,9 @@ class _BacktrackingSolver:
                         feasible = False
                         break
                     if avail == 1:
-                        illum_queue.append(wi)
+                        self._illum_queue.append(wi)
 
-            if feasible and self._propagate(num_queue, illum_queue):
+            if feasible and self._propagate():
                 self._record_best()
                 solved = self._search()
                 if solved is not None:
@@ -498,30 +506,18 @@ class _BacktrackingSolver:
             status = stop.status
 
         breakdown = self._evaluate_counted(self._best_placement)
-        if status == PROVEN_UNSOLVABLE:
-            message = (
-                f"Proven unsolvable after {self.nodes} nodes and "
-                f"{self.backtracks} backtracks "
-                f"(best error: unlit={breakdown.unlit}, "
-                f"conflicts={breakdown.conflicts}, "
-                f"deviation={breakdown.deviation})."
-            )
-        elif status == TIMEOUT:
-            message = (
-                f"Time limit ({self._config.time_limit}s) reached after "
-                f"{self.nodes} nodes and {self.backtracks} backtracks "
-                f"(best error: unlit={breakdown.unlit}, "
-                f"conflicts={breakdown.conflicts}, "
-                f"deviation={breakdown.deviation})."
-            )
-        else:
-            message = (
-                f"Node limit ({self._max_nodes}) reached after "
-                f"{self.nodes} nodes and {self.backtracks} backtracks "
-                f"(best error: unlit={breakdown.unlit}, "
-                f"conflicts={breakdown.conflicts}, "
-                f"deviation={breakdown.deviation})."
-            )
+        status_prefixes = {
+            PROVEN_UNSOLVABLE: "Proven unsolvable",
+            TIMEOUT: f"Time limit ({self._config.time_limit}s) reached",
+            NOT_FOUND: f"Node limit ({self._max_nodes}) reached",
+        }
+        message = (
+            f"{status_prefixes[status]} after {self.nodes} nodes and "
+            f"{self.backtracks} backtracks "
+            f"(best error: unlit={breakdown.unlit}, "
+            f"conflicts={breakdown.conflicts}, "
+            f"deviation={breakdown.deviation})."
+        )
 
         return self._build_result(
             status=status,
