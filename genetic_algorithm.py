@@ -20,8 +20,7 @@ Planned contents (names only; see CONTRACTS.md C6 and C7):
     - weighted_error          (ErrorBreakdown + weights -> single number, 0 = valid)
     - Internal helpers (names chosen by owner, not frozen): initial population,
       selection, crossover, mutation, elitism, time-limit check.
-"""
-"""
+
 Representation
 --------------
 An individual is a ``list[int]`` of 0/1 genes, one per cell of
