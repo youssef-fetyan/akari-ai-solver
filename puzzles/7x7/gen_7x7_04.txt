@@ -1,0 +1,11 @@
+name: gen_7x7_04
+difficulty: easy
+expected: solvable
+
+.....#0
+....#..
+.#.....
+....#..
+.......
+2......
+.....0.

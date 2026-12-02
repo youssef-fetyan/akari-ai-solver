@@ -1,0 +1,6 @@
+name: no_white_cells
+difficulty: edge
+expected: solvable
+
+#0
+0#

@@ -27,10 +27,6 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 
-# ---------------------------------------------------------------------------
-# Data types
-# ---------------------------------------------------------------------------
-
 class Violation(NamedTuple):
     """A single rule violation."""
     type: str
@@ -43,10 +39,6 @@ class ValidationReport:
     valid: bool
     violations: tuple[Violation, ...]
 
-
-# ---------------------------------------------------------------------------
-# Helpers (all work from raw grid only)
-# ---------------------------------------------------------------------------
 
 _DIRS = ((-1, 0), (1, 0), (0, -1), (0, 1))
 
@@ -64,10 +56,6 @@ def _is_black(raw_grid: tuple[str, ...], r: int, c: int,
         return True
     return raw_grid[r][c] != "."
 
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
 
 def validate_solution(puzzle: Any, placement: set[tuple[int, int]]) -> ValidationReport:
     """Validate a placement against all five Akari rules, using ONLY
@@ -92,39 +80,24 @@ def validate_solution(puzzle: Any, placement: set[tuple[int, int]]) -> Validatio
     violations: list[Violation] = []
     placement_set = frozenset(placement)
 
-    # ------------------------------------------------------------------
-    # Check 1: every bulb is in-bounds and on a white cell.
-    # ------------------------------------------------------------------
     for r, c in sorted(placement_set):
         if r < 0 or r >= nrows or c < 0 or c >= ncols:
             violations.append(Violation("bulb_out_of_bounds", ((r, c),)))
         elif raw_grid[r][c] != ".":
             violations.append(Violation("bulb_on_non_white", ((r, c),)))
 
-    # Build valid_bulbs: only in-bounds, white-cell bulbs participate in
-    # Checks 2-4 so an invalid bulb cannot illuminate cells, cause phantom
-    # conflicts, or count toward numbered-cell constraints.
     valid_bulbs = frozenset(
         pos for pos in placement_set
         if _is_white(raw_grid, pos[0], pos[1], nrows, ncols)
     )
 
-    # ------------------------------------------------------------------
-    # Check 2: no two bulbs share an unobstructed line of sight.
-    # ------------------------------------------------------------------
-    # For each valid bulb in row-major order, walk right and down. Do NOT
-    # break on finding a bulb -- continue walking to report all C(k, 2)
-    # unique conflict pairs in the segment. Break only on a black cell or
-    # the grid edge.
     for r, c in sorted(valid_bulbs):
-        # Walk right
         for dc in range(1, ncols - c):
             nc = c + dc
             if _is_black(raw_grid, r, nc, nrows, ncols):
                 break
             if (r, nc) in valid_bulbs:
                 violations.append(Violation("bulb_conflict", ((r, c), (r, nc))))
-        # Walk down
         for dr in range(1, nrows - r):
             nr = r + dr
             if _is_black(raw_grid, nr, c, nrows, ncols):
@@ -132,9 +105,6 @@ def validate_solution(puzzle: Any, placement: set[tuple[int, int]]) -> Validatio
             if (nr, c) in valid_bulbs:
                 violations.append(Violation("bulb_conflict", ((r, c), (nr, c))))
 
-    # ------------------------------------------------------------------
-    # Check 3: numbered black cells have exactly N adjacent bulbs.
-    # ------------------------------------------------------------------
     for r in range(nrows):
         for c in range(ncols):
             ch = raw_grid[r][c]
@@ -150,19 +120,13 @@ def validate_solution(puzzle: Any, placement: set[tuple[int, int]]) -> Validatio
                         Violation("numbered_cell_wrong", ((r, c),))
                     )
 
-    # ------------------------------------------------------------------
-    # Check 4: every white cell must be illuminated.
-    # ------------------------------------------------------------------
     for r in range(nrows):
         for c in range(ncols):
             if raw_grid[r][c] != ".":
                 continue
-            # Check if (r, c) is a bulb -- it illuminates itself.
             if (r, c) in valid_bulbs:
                 continue
-            # Walk in all four directions from (r, c) looking for a bulb.
             lit = False
-            # Up
             for dr in range(1, r + 1):
                 nr = r - dr
                 if _is_black(raw_grid, nr, c, nrows, ncols):
@@ -171,7 +135,6 @@ def validate_solution(puzzle: Any, placement: set[tuple[int, int]]) -> Validatio
                     lit = True
                     break
             if not lit:
-                # Down
                 for dr in range(1, nrows - r):
                     nr = r + dr
                     if _is_black(raw_grid, nr, c, nrows, ncols):
@@ -180,7 +143,6 @@ def validate_solution(puzzle: Any, placement: set[tuple[int, int]]) -> Validatio
                         lit = True
                         break
             if not lit:
-                # Left
                 for dc in range(1, c + 1):
                     nc = c - dc
                     if _is_black(raw_grid, r, nc, nrows, ncols):
@@ -189,7 +151,6 @@ def validate_solution(puzzle: Any, placement: set[tuple[int, int]]) -> Validatio
                         lit = True
                         break
             if not lit:
-                # Right
                 for dc in range(1, ncols - c):
                     nc = c + dc
                     if _is_black(raw_grid, r, nc, nrows, ncols):

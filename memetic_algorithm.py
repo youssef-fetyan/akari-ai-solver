@@ -13,7 +13,7 @@ Imports / dependencies:
 
 Used by: benchmark.py (via the ALGORITHMS dictionary).
 
-Planned contents (names only; see CONTRACTS.md C6 and C7):
+Contents (see CONTRACTS.md C6 and C7):
     - solve_ma                (public entry point; calls run_ga with repair_fn)
     - Internal helpers (names chosen by owner, not frozen): repair_fn
       builder/function, one function per repair rule above.
@@ -27,7 +27,6 @@ from collections.abc import Iterable, Sequence
 from genetic_algorithm import run_ga
 from puzzle_engine import (
     Puzzle,
-    evaluate,
     genes_to_placement,
     placement_to_genes,
     visible_cells,
@@ -36,18 +35,10 @@ from solver_types import SolverConfig, SolverResult
 
 Cell = tuple[int, int]
 
-#: Maximum number of full numbered -> conflicts -> single-illuminator passes.
-#: Each applied move strictly lowers total_error, so passes end early once a
-#: pass changes nothing; the cap only bounds the per-offspring repair cost.
 MAX_REPAIR_PASSES = 4
 
-#: Upper bound on conflict-resolution moves in one pass (loop safety net).
 MAX_CONFLICT_MOVES = 64
 
-
-# ---------------------------------------------------------------------------
-# Working board
-# ---------------------------------------------------------------------------
 
 class _Board:
     """Mutable bulb placement with incrementally maintained error counts.
@@ -57,8 +48,14 @@ class _Board:
     cheaply try a move and undo it. The immutable Puzzle is only read.
     """
 
-    def __init__(self, puzzle: Puzzle, placement: Iterable[Cell]) -> None:
+    def __init__(
+        self,
+        puzzle: Puzzle,
+        placement: Iterable[Cell],
+        weights: Sequence[float] = (1, 1, 1),
+    ) -> None:
         self.puzzle = puzzle
+        self.weights = tuple(weights)
         self.eligible: frozenset[Cell] = frozenset(puzzle.eligible_cells)
         self.bulbs: set[Cell] = set()
         self.locked: set[Cell] = set()
@@ -93,6 +90,21 @@ class _Board:
         """Raw total error: unlit + conflicts + deviation."""
         return self.unlit + self.conflicts + self.deviation
 
+    @property
+    def weighted(self) -> float:
+        """Weighted error, same formula as ``genetic_algorithm.weighted_error``.
+
+        Recomputed from the integer counters each time (no float drift). This
+        is the objective every repair move tries to lower, so repair and the
+        GA optimise the same thing.
+        """
+        w_unlit, w_conflicts, w_deviation = self.weights
+        return (
+            w_unlit * self.unlit
+            + w_conflicts * self.conflicts
+            + w_deviation * self.deviation
+        )
+
     def actual(self, index: int) -> int:
         """Number of bulbs around the ``index``-th numbered cell."""
         return self._actual[index]
@@ -107,6 +119,30 @@ class _Board:
             w for w in self.puzzle.white_cells
             if self._h_cnt[self._h_id[w]] == 0 and self._v_cnt[self._v_id[w]] == 0
         ]
+
+    def conflict_pairs(self) -> list[tuple[Cell, Cell]]:
+        """Pairs of bulbs that see each other, as ``evaluate`` would report them.
+
+        Same content and order as ``ErrorBreakdown.conflict_pairs`` (each pair
+        ``(a, b)`` with ``a < b``, the list sorted), but computed from the
+        board's own segment counters without any ``evaluate`` call, so repair
+        work is not mistaken for GA fitness evaluations (CONTRACTS.md C6).
+        """
+        pairs: list[tuple[Cell, Cell]] = []
+        groups = (
+            (self._h_cnt, self.puzzle.h_segments),
+            (self._v_cnt, self.puzzle.v_segments),
+        )
+        for counts, segments in groups:
+            for count, segment in zip(counts, segments):
+                if count < 2:
+                    continue
+                in_segment = sorted(c for c in segment if c in self.bulbs)
+                for i, a in enumerate(in_segment):
+                    for b in in_segment[i + 1:]:
+                        pairs.append((a, b))
+        pairs.sort()
+        return pairs
 
     def add(self, cell: Cell) -> None:
         """Place a bulb on a (not yet occupied) white cell."""
@@ -150,13 +186,13 @@ class _Board:
 
     def trial_total(
         self, remove: Cell | None = None, add: Cell | None = None
-    ) -> int:
-        """Total error after removing and/or adding one bulb (board unchanged)."""
+    ) -> float:
+        """Weighted error after removing and/or adding one bulb (board unchanged)."""
         if remove is not None:
             self.remove(remove)
         if add is not None:
             self.add(add)
-        total = self.total
+        total = self.weighted
         if add is not None:
             self.remove(add)
         if remove is not None:
@@ -178,10 +214,6 @@ def _pick_best(
     ties = [move for total, move in scored if total == best_total]
     return ties[0] if len(ties) == 1 else rng.choice(ties)
 
-
-# ---------------------------------------------------------------------------
-# Repair rules
-# ---------------------------------------------------------------------------
 
 def _repair_0_blocks(puzzle: Puzzle, placement: Iterable[Cell]) -> set[Cell]:
     """Rule B: drop bulbs on forbidden cells (next to a 0) and on non-white cells.
@@ -252,14 +284,14 @@ def _repair_single_illuminators(
         return changed
 
     for cell in board.unlit_cells():
-        if board.is_lit(cell):  # lit by an earlier addition in this loop
+        if board.is_lit(cell):
             continue
         candidates = sorted(visible_cells(puzzle, cell) & board.eligible)
         scored = [
             (board.trial_total(add=c), c) for c in candidates
             if c not in board.bulbs
         ]
-        choice = _pick_best(scored, board.total, rng)
+        choice = _pick_best(scored, board.weighted, rng)
         if choice is not None:
             board.add(choice)
             changed = True
@@ -269,18 +301,19 @@ def _repair_single_illuminators(
 def _resolve_conflicts(board: _Board, rng: random.Random) -> bool:
     """Rule D: resolve bulb pairs that see each other.
 
-    Conflict pairs come from ``evaluate`` (the engine is the source of truth).
-    For a pair, each unlocked bulb may be removed or relocated to another
-    eligible cell it can see; the best move is applied only if it strictly
-    lowers total error (so illumination and numbered cells are weighed, and
-    no new conflict can make the result worse). If no pair has an improving
+    Conflict pairs come from ``_Board.conflict_pairs`` (no ``evaluate`` call;
+    the board's counters are kept equal to the engine's). For a pair, each
+    unlocked bulb may be removed or relocated to another eligible cell it
+    can see; the best move is applied only if it strictly lowers total error
+    (so illumination and numbered cells are weighed, and no new conflict can
+    make the result worse). If no pair has an improving
     move the placement is left as is. Bounded by ``MAX_CONFLICT_MOVES``.
     Returns True if anything changed.
     """
     puzzle = board.puzzle
     changed = False
     for _ in range(MAX_CONFLICT_MOVES):
-        pairs = evaluate(puzzle, set(board.bulbs)).conflict_pairs
+        pairs = board.conflict_pairs()
         if not pairs:
             break
         applied = False
@@ -297,7 +330,7 @@ def _resolve_conflicts(board: _Board, rng: random.Random) -> bool:
                             (board.trial_total(remove=bulb, add=target),
                              (bulb, target))
                         )
-            move = _pick_best(scored, board.total, rng)
+            move = _pick_best(scored, board.weighted, rng)
             if move is not None:
                 source, target = move
                 board.remove(source)
@@ -336,7 +369,7 @@ def _repair_numbered_cells(board: _Board, rng: random.Random) -> bool:
                     (board.trial_total(remove=c), c) for c in nc.adjacent_whites
                     if c in board.bulbs and c not in board.locked
                 ]
-            choice = _pick_best(scored, board.total, rng)
+            choice = _pick_best(scored, board.weighted, rng)
             if choice is None:
                 break
             if actual < nc.number:
@@ -347,12 +380,11 @@ def _repair_numbered_cells(board: _Board, rng: random.Random) -> bool:
     return changed
 
 
-# ---------------------------------------------------------------------------
-# Repair pipeline (the repair_fn handed to the GA)
-# ---------------------------------------------------------------------------
-
 def _repair_genes(
-    puzzle: Puzzle, genes: list[int], rng: random.Random
+    puzzle: Puzzle,
+    genes: list[int],
+    rng: random.Random,
+    weights: Sequence[float] = (1, 1, 1),
 ) -> Sequence[int]:
     """Repair one gene vector; matches ``genetic_algorithm.RepairFn``.
 
@@ -360,6 +392,10 @@ def _repair_genes(
     single-illuminator bulbs (locked); then up to ``MAX_REPAIR_PASSES`` passes
     of numbered-cell repair, conflict resolution and single-illuminator /
     unlit-cell repair, stopping once a pass no longer improves the error.
+    "Error" here is the weighted error with ``weights`` (default (1, 1, 1),
+    i.e. the raw total), the same objective the GA minimises.
+    Note: with a zero weight, moves that only change that term are never
+    "strict improvements", so the repair ignores that term (as the GA does).
     Because every applied move is a strict improvement (the forced bulbs are
     the one exception), passes cannot undo each other. If the result is still
     worse than the input, the input genes are returned unchanged.
@@ -367,32 +403,44 @@ def _repair_genes(
     The input list is not modified; a new list of int 0/1 genes with the same
     length is returned (an empty vector is returned as an empty list).
     """
-    placement = genes_to_placement(puzzle, genes)  # validates length / values
+    placement = genes_to_placement(puzzle, genes)
     if not puzzle.eligible_cells:
         return list(genes)
 
-    board = _Board(puzzle, _repair_0_blocks(puzzle, placement))
-    start_total = board.total
+    board = _Board(puzzle, _repair_0_blocks(puzzle, placement), weights)
+    start_total = board.weighted
 
     _repair_4_blocks(board)
     _repair_single_illuminators(board, rng, forced_only=True)
 
     for _ in range(MAX_REPAIR_PASSES):
-        before = board.total
+        before = board.weighted
         _repair_numbered_cells(board, rng)
         _resolve_conflicts(board, rng)
         _repair_single_illuminators(board, rng)
-        if board.total >= before:
+        if board.weighted >= before:
             break
 
-    if board.total > start_total:
+    if board.weighted > start_total:
         return list(genes)
     return placement_to_genes(puzzle, board.bulbs)
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
+def _make_repair_fn(weights: Sequence[float]):
+    """Bind ``weights`` into a repair_fn with the frozen C7 signature.
+
+    The GA calls ``repair_fn(puzzle, genes, rng)``; the weights ride along in
+    the closure, so the contract signature does not change.
+    """
+    weights = tuple(weights)
+
+    def repair_fn(
+        puzzle: Puzzle, genes: list[int], rng: random.Random
+    ) -> Sequence[int]:
+        return _repair_genes(puzzle, genes, rng, weights)
+
+    return repair_fn
+
 
 def solve_ma(puzzle: Puzzle, config: SolverConfig) -> SolverResult:
     """Memetic algorithm: the GA loop with the Akari repair hook (Lamarckian).
@@ -400,6 +448,8 @@ def solve_ma(puzzle: Puzzle, config: SolverConfig) -> SolverResult:
     Returns the GA's own ``SolverResult`` with only ``algorithm`` relabelled
     to ``"MA"``; status, counters, history and placement are the GA's.
     """
-    result = run_ga(puzzle, config, repair_fn=_repair_genes)
+    result = run_ga(
+        puzzle, config, repair_fn=_make_repair_fn(config.weights)
+    )
     result.algorithm = "MA"
     return result

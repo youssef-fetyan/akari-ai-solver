@@ -1,0 +1,7 @@
+name: unsolvable_4_on_edge
+difficulty: edge
+expected: unsolvable
+
+.4.
+...
+...

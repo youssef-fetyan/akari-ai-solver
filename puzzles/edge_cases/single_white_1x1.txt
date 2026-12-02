@@ -1,0 +1,5 @@
+name: single_white_1x1
+difficulty: edge
+expected: solvable
+
+.

@@ -1,0 +1,273 @@
+"""
+summarize_results.py
+====================
+Purpose:
+    Turn the benchmark CSV into the tables the report needs, and draw one
+    convergence chart that puts GA and MA on the same axes.
+
+Usage (run from the project root):
+    python summarize_results.py
+        Summary per puzzle size and algorithm from results/benchmark_results.csv.
+        Prints a table and writes results/summary.csv and results/summary.md.
+
+    python summarize_results.py --csv results/other_run.csv --out-dir results
+        Same, for another CSV.
+
+    python summarize_results.py --overlay puzzles/14x14/gen_14x14_02.txt
+        Runs GA and MA once on that puzzle (same seed) and saves one PNG with
+        both convergence curves. Options: --seed (default 0), --time-limit
+        (default 10). Needs matplotlib.
+
+Notes on reading the table:
+    * "Success" counts runs with the right verdict: SOLVED (validated) when the
+      puzzle is expected to be solvable, PROVEN_UNSOLVABLE when it is expected
+      to be unsolvable. Puzzles with different "expected" values are summarised
+      in separate rows, so unsolvable edge cases do not drag down a size.
+    * "Mean time" includes runs that stopped at the time limit, so a GA that
+      mostly times out shows a mean close to the limit. Read it together with
+      "Success" and "Mean time, solved".
+    * "Mean final error (unsolved)" is the weighted error of the best
+      placement in runs that did not reach SOLVED (GA/MA only).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import statistics
+from collections import defaultdict
+from pathlib import Path
+
+DEFAULT_CSV = Path("results") / "benchmark_results.csv"
+DEFAULT_OUT_DIR = Path("results")
+ALGORITHM_ORDER = ("Backtracking", "GA", "MA")
+
+COLUMNS = [
+    ("size", "Size"),
+    ("expected", "Expected"),
+    ("algorithm", "Algorithm"),
+    ("runs", "Runs"),
+    ("solved", "Solved"),
+    ("proved", "Proved unsolvable"),
+    ("timeout", "Timeout"),
+    ("success", "Success"),
+    ("mean_time", "Mean time (s)"),
+    ("median_time", "Median time (s)"),
+    ("mean_time_solved", "Mean time, solved (s)"),
+    ("median_evals", "Median evals"),
+    ("median_gens", "Median gens"),
+    ("median_nodes", "Median nodes"),
+    ("mean_error_unsolved", "Mean final error (unsolved)"),
+]
+
+
+def load_rows(path: Path) -> list[dict[str, str]]:
+    if not path.is_file():
+        raise SystemExit(f"CSV not found: {path}")
+    with path.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    if not rows:
+        raise SystemExit(f"CSV has no result rows: {path}")
+    return rows
+
+
+def _size_key(size: str) -> tuple[int, str]:
+    head = size.split("x")[0]
+    return (int(head) if head.isdigit() else 10**6, size)
+
+
+def _algorithm_key(name: str) -> tuple[int, str]:
+    if name in ALGORITHM_ORDER:
+        return (ALGORITHM_ORDER.index(name), name)
+    return (len(ALGORITHM_ORDER), name)
+
+
+def _mean(values: list[float]):
+    return statistics.fmean(values) if values else None
+
+
+def _median(values: list[float]):
+    return statistics.median(values) if values else None
+
+
+def _numbers(items: list[dict[str, str]], column: str) -> list[float]:
+    return [float(row[column]) for row in items if row.get(column, "") != ""]
+
+
+def summarize(rows: list[dict[str, str]]) -> list[dict]:
+    """One summary row per (size, algorithm), in a readable order."""
+    groups: dict[tuple[str, str, str], list[dict[str, str]]] = defaultdict(list)
+    for row in rows:
+        expected = row.get("expected status", "") or "unknown"
+        groups[(row["size"], expected, row["algorithm"])].append(row)
+
+    summary = []
+    for (size, expected, algorithm) in sorted(
+        groups,
+        key=lambda key: (_size_key(key[0]), key[1], _algorithm_key(key[2])),
+    ):
+        items = groups[(size, expected, algorithm)]
+        solved = [
+            r for r in items if r["status"] == "SOLVED" and r["validated"] == "True"
+        ]
+        proved = [r for r in items if r["status"] == "PROVEN_UNSOLVABLE"]
+        correct = proved if expected == "unsolvable" else solved
+        unsolved = [r for r in items if r not in solved]
+        is_bt = algorithm == "Backtracking"
+        summary.append({
+            "size": size,
+            "expected": expected,
+            "algorithm": algorithm,
+            "runs": len(items),
+            "solved": len(solved),
+            "proved": len(proved),
+            "timeout": sum(r["status"] == "TIMEOUT" for r in items),
+            "success": len(correct) / len(items),
+            "mean_time": _mean(_numbers(items, "elapsed seconds")),
+            "median_time": _median(_numbers(items, "elapsed seconds")),
+            "mean_time_solved": _mean(_numbers(solved, "elapsed seconds")),
+            "median_evals": None if is_bt else _median(_numbers(items, "evaluations")),
+            "median_gens": None if is_bt else _median(_numbers(items, "generations")),
+            "median_nodes": _median(_numbers(items, "nodes")) if is_bt else None,
+            "mean_error_unsolved": _mean(_numbers(unsolved, "weighted error")),
+        })
+    return summary
+
+
+def _text(key: str, value) -> str:
+    if value is None:
+        return "-"
+    if key == "success":
+        return f"{100 * value:.0f}%"
+    if isinstance(value, float):
+        return f"{value:.3g}"
+    return str(value)
+
+
+def _as_text_rows(summary: list[dict]) -> list[list[str]]:
+    return [[_text(key, row[key]) for key, _title in COLUMNS] for row in summary]
+
+
+def print_table(summary: list[dict]) -> None:
+    header = [title for _key, title in COLUMNS]
+    body = _as_text_rows(summary)
+    widths = [
+        max(len(header[i]), *(len(line[i]) for line in body))
+        for i in range(len(header))
+    ]
+
+    def show(cells: list[str]) -> None:
+        print("  ".join(cell.ljust(width) for cell, width in zip(cells, widths)))
+
+    show(header)
+    show(["-" * width for width in widths])
+    for line in body:
+        show(line)
+
+
+def write_summary_files(summary: list[dict], out_dir: Path) -> tuple[Path, Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    header = [title for _key, title in COLUMNS]
+    body = _as_text_rows(summary)
+
+    csv_path = out_dir / "summary.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(header)
+        writer.writerows(body)
+
+    md_path = out_dir / "summary.md"
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "|" + "|".join("---" for _ in header) + "|",
+        *("| " + " | ".join(line) + " |" for line in body),
+    ]
+    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return csv_path, md_path
+
+
+def plot_overlay(puzzle_path: Path, seed: int, time_limit: float, out_dir: Path) -> Path:
+    """Run GA and MA once on one puzzle and plot both convergence curves."""
+    try:
+        from matplotlib.figure import Figure
+    except ImportError:
+        raise SystemExit(
+            "The overlay chart needs matplotlib. Install it with "
+            "'pip install matplotlib'."
+        ) from None
+
+    from benchmark import run_one
+    from puzzle_engine import load_puzzle
+    from solver_types import SolverConfig
+
+    puzzle = load_puzzle(puzzle_path)
+    config = SolverConfig(time_limit=time_limit, seed=seed, record_history=True)
+    results = {name: run_one(puzzle, name, config) for name in ("GA", "MA")}
+
+    figure = Figure(figsize=(7.2, 4.4))
+    axis = figure.subplots()
+    longest = max(len(result.history) for result in results.values())
+    for name, result in results.items():
+        generations = range(1, len(result.history) + 1)
+        axis.plot(
+            generations, result.history,
+            marker="o" if len(result.history) <= 15 else None,
+            label=f"{name}: {result.status}, {result.elapsed_seconds:.2f} s, "
+                  f"{result.generations} generations",
+        )
+    log_x = longest >= 50
+    if log_x:
+        axis.set_xscale("log")
+    axis.set_title(f"GA vs MA on {puzzle.name} (seed {seed})")
+    axis.set_xlabel(
+        "Generation (log scale; 1 = initial population)" if log_x
+        else "Generation (1 = initial population)"
+    )
+    axis.set_ylabel("Best weighted error")
+    axis.grid(True, alpha=0.3)
+    axis.legend()
+    figure.tight_layout()
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"convergence_GA_vs_MA_{puzzle.name}_seed{seed}.png"
+    figure.savefig(path, dpi=130)
+    return path
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Summarise a benchmark CSV, or draw a GA vs MA convergence chart."
+    )
+    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV,
+                        help="Benchmark CSV to summarise.")
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR,
+                        help="Where summary.csv, summary.md and the chart go.")
+    parser.add_argument("--overlay", type=Path, default=None, metavar="PUZZLE",
+                        help="Puzzle file: run GA and MA on it and plot both curves.")
+    parser.add_argument("--seed", type=int, default=0,
+                        help="Seed for --overlay (default 0).")
+    parser.add_argument("--time-limit", type=float, default=10.0,
+                        help="Time limit in seconds for --overlay (default 10).")
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+
+    if args.overlay is not None:
+        if args.time_limit <= 0:
+            raise SystemExit("--time-limit must be greater than zero")
+        path = plot_overlay(args.overlay, args.seed, args.time_limit, args.out_dir)
+        print(f"Chart saved to: {path}")
+        return 0
+
+    summary = summarize(load_rows(args.csv))
+    print_table(summary)
+    csv_path, md_path = write_summary_files(summary, args.out_dir)
+    print()
+    print("Mean time includes runs that stopped at the time limit.")
+    print(f"Saved: {csv_path} and {md_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

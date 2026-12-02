@@ -14,7 +14,7 @@ Imports / dependencies:
 
 Used by: memetic_algorithm.py, benchmark.py.
 
-Planned contents (names only; see CONTRACTS.md C6 and C7):
+Contents (see CONTRACTS.md C6 and C7):
     - solve_ga                (public entry point; calls run_ga with no hook)
     - run_ga                  (shared loop; optional repair_fn)
     - weighted_error          (ErrorBreakdown + weights -> single number, 0 = valid)
@@ -51,20 +51,13 @@ from typing import Callable, Optional, Sequence
 from puzzle_engine import ErrorBreakdown, Puzzle, evaluate, genes_to_placement
 from solver_types import NOT_FOUND, SOLVED, TIMEOUT, SolverConfig, SolverResult
 
-# ---------------------------------------------------------------------------
-# Defaults for SolverConfig fields that are None, and fixed GA constants.
-# (Tournament size / elite count are NOT SolverConfig fields: adding config
-# fields needs a PR per CONTRACTS.md C5, so they are module constants.)
-# ---------------------------------------------------------------------------
-
 DEFAULT_POPULATION_SIZE = 100
 DEFAULT_CROSSOVER_RATE = 0.8
-DEFAULT_REPAIR_RATE = 1.0  # used only when a repair_fn is given and repair_rate is None
-# Default mutation_rate (when None) is 1 / number_of_genes.
+DEFAULT_REPAIR_RATE = 1.0
 
 TOURNAMENT_SIZE = 3
-ELITE_COUNT = 1  # capped at population_size - 1 so every generation breeds
-INITIAL_DENSITY_RANGE = (0.05, 0.35)  # per-individual probability of a 1 gene
+ELITE_COUNT = 1
+INITIAL_DENSITY_RANGE = (0.05, 0.35)
 
 RepairFn = Callable[[Puzzle, "list[int]", random.Random], Sequence[int]]
 """repair_fn(puzzle, gene_vector, random_generator) -> repaired gene vector."""
@@ -77,10 +70,6 @@ class _StopSearch(Exception):
         super().__init__(status)
         self.status = status
 
-
-# ---------------------------------------------------------------------------
-# Fitness
-# ---------------------------------------------------------------------------
 
 def weighted_error(
     error_breakdown: ErrorBreakdown,
@@ -105,10 +94,6 @@ def weighted_error(
         + weights[2] * error_breakdown.deviation
     )
 
-
-# ---------------------------------------------------------------------------
-# Operators (all randomness comes from the rng passed in)
-# ---------------------------------------------------------------------------
 
 def _initial_population(
     n_genes: int, population_size: int, rng: random.Random
@@ -174,10 +159,6 @@ def _checked_repair(repaired: Sequence[int], n_genes: int) -> list[int]:
         )
     return list(repaired)
 
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
 
 def solve_ga(puzzle: Puzzle, config: SolverConfig) -> SolverResult:
     """Plain genetic algorithm (no repair hook). Entry point for benchmark."""
@@ -313,7 +294,7 @@ def run_ga(
                 _mutate(child, mutation_rate, rng)
 
                 if repair_fn is not None and rng.random() < repair_rate:
-                    score(child, track=False)  # pre-repair evaluation (counted)
+                    score(child, track=False)
                     child = _checked_repair(repair_fn(puzzle, child, rng), n_genes)
                 next_population.append(child)
                 next_errors.append(score(child))
@@ -322,7 +303,6 @@ def run_ga(
             record_history()
     except _StopSearch as stop:
         status = stop.status
-        # Keep len(history) == generations + 1 when stopping mid-generation.
         if config.record_history and len(history) < generations + 1:
             record_history()
 

@@ -47,7 +47,6 @@ SAMPLE_EASY_SOLUTION = {
     (3, 5), (4, 4), (5, 3), (6, 0), (6, 6),
 }
 
-# Agreed CSV columns (CONTRACTS.md C8), written out literally on purpose.
 EXPECTED_COLUMNS = [
     "puzzle", "size", "difficulty", "expected status", "algorithm", "seed",
     "status", "validated", "elapsed seconds", "bulbs", "weighted error",
@@ -78,7 +77,6 @@ def _fake_solver(label, placement, status=SOLVED, seen_configs=None):
 def test_run_one_validates_returned_solutions(monkeypatch, sample_puzzle):
     monkeypatch.setattr(benchmark, "ALGORITHMS", {
         "Honest": _fake_solver("Honest", SAMPLE_EASY_SOLUTION),
-        # Claims SOLVED with an empty placement: run_one must not believe it.
         "Liar": _fake_solver("Liar", set()),
     })
     config = SolverConfig(time_limit=5.0, seed=1)
@@ -136,7 +134,7 @@ def test_run_benchmark_writes_agreed_columns(monkeypatch, tmp_path):
         reader = csv.DictReader(handle)
         assert reader.fieldnames == EXPECTED_COLUMNS
         rows = list(reader)
-    assert len(rows) == 4  # 1 puzzle x 2 algorithms x 2 runs
+    assert len(rows) == 4
     assert [r["seed"] for r in rows] == ["10", "11", "10", "11"]
     assert rows[0]["algorithm"] == "Backtracking"
     assert rows[0]["validated"] == "True"
@@ -163,7 +161,6 @@ def test_run_benchmark_skips_bad_files_and_preserves_config(
 ):
     puzzles = tmp_path / "puzzles"
     puzzles.mkdir()
-    # Write puzzle WITHOUT a name header so load_puzzle falls back to the file stem "good".
     (puzzles / "good.txt").write_text(SAMPLE_EASY_TEXT_NO_NAME, encoding="utf-8")
     (puzzles / "bad.txt").write_text("name: x\n\n..\n.\n", encoding="utf-8")
     seen = []
@@ -203,7 +200,7 @@ def test_run_benchmark_default_output_is_in_results_dir(
     monkeypatch.setattr(benchmark, "ALGORITHMS", {
         "GA": _fake_solver("GA", SAMPLE_EASY_SOLUTION),
     })
-    monkeypatch.chdir(tmp_path)  # no results/ directory exists yet
+    monkeypatch.chdir(tmp_path)
 
     out = run_benchmark(puzzles_folder=puzzles, config=SolverConfig(time_limit=1.0))
 
@@ -269,7 +266,6 @@ def test_real_import_errors_and_missing_functions_are_not_swallowed(
 def test_failed_evaluation_is_not_reported_as_zero_errors(
     monkeypatch, sample_puzzle
 ):
-    # (1, 1) is a '#' cell, so evaluate() raises ValueError for this placement.
     with pytest.raises(ValueError):
         evaluate(sample_puzzle, {(1, 1)})
     monkeypatch.setattr(benchmark, "ALGORITHMS", {
@@ -285,10 +281,6 @@ def test_failed_evaluation_is_not_reported_as_zero_errors(
     assert result.status == NOT_FOUND
     assert "could not be evaluated" in result.message
 
-
-# ---------------------------------------------------------------------------
-# T-2 / C-1: Unexpected solver exception inside run_benchmark
-# ---------------------------------------------------------------------------
 
 def test_solver_crash_does_not_abort_benchmark(monkeypatch, tmp_path, caplog):
     """A solver that raises RuntimeError must not abort the whole benchmark.
@@ -330,19 +322,13 @@ def test_solver_crash_does_not_abort_benchmark(monkeypatch, tmp_path, caplog):
 
     assert returned == out
     rows = list(csv.DictReader(out.open(newline="", encoding="utf-8")))
-    # run 0 → crash sentinel, run 1 → real result
     assert len(rows) == 2
     assert rows[0]["status"] == "SOLVER_ERROR"
     assert rows[0]["validated"] == "False"
     assert float(rows[0]["elapsed seconds"]) >= 0.0
     assert rows[1]["status"] == SOLVED
-    # Error was logged at ERROR level
     assert "crashed" in caplog.text.lower() or "simulated solver crash" in caplog.text
 
-
-# ---------------------------------------------------------------------------
-# T-3 / C-2: weighted_error is correctly computed in run_one
-# ---------------------------------------------------------------------------
 
 def test_run_one_computes_weighted_error_for_valid_solution(
     monkeypatch, sample_puzzle
@@ -356,7 +342,6 @@ def test_run_one_computes_weighted_error_for_valid_solution(
 
     result = run_one(sample_puzzle, "GA", config)
 
-    # Known solution → all zero errors, so weighted_error = 0.0
     assert result.weighted_error == 0.0
     assert result.unlit == 0
     assert result.conflicts == 0
@@ -367,7 +352,6 @@ def test_run_one_weighted_error_matches_manual_calculation(
     monkeypatch, sample_puzzle
 ):
     """weighted_error must equal w[0]*unlit + w[1]*conflicts + w[2]*deviation."""
-    # Place a single bulb that is valid position but leaves many cells unlit.
     partial_placement = {(0, 0)}
     weights = (1.0, 2.0, 3.0)
     config = SolverConfig(time_limit=5.0, seed=0, weights=weights)
@@ -383,7 +367,6 @@ def test_run_one_weighted_error_matches_manual_calculation(
         + weights[2] * result.deviation
     )
     assert result.weighted_error == expected
-    # Partial placement → non-zero weighted error
     assert result.weighted_error > 0
 
 
@@ -392,7 +375,7 @@ def test_run_one_weighted_error_none_when_evaluate_fails(
 ):
     """weighted_error must be None when evaluate() fails (not 0.0)."""
     monkeypatch.setattr(benchmark, "ALGORITHMS", {
-        "Bad": _fake_solver("Bad", {(1, 1)}),  # (1,1) is '#' — evaluate raises
+        "Bad": _fake_solver("Bad", {(1, 1)}),
     })
 
     result = run_one(sample_puzzle, "Bad", SolverConfig(time_limit=1.0))
@@ -457,10 +440,6 @@ def test_run_benchmark_csv_weighted_error_populated(monkeypatch, tmp_path):
     assert float(rows["MA"]["weighted error"]) > 0.0
 
 
-# ---------------------------------------------------------------------------
-# T-4: PROVEN_UNSOLVABLE status does not trigger the validation override
-# ---------------------------------------------------------------------------
-
 def test_proven_unsolvable_is_not_overridden_by_validation(
     monkeypatch, sample_puzzle
 ):
@@ -476,15 +455,9 @@ def test_proven_unsolvable_is_not_overridden_by_validation(
     result = run_one(sample_puzzle, "BT", SolverConfig(time_limit=1.0))
 
     assert result.status == PROVEN_UNSOLVABLE
-    # validated is set by the independent validator (empty → invalid → False)
     assert result.validated is False
-    # But the status must NOT have been overridden to NOT_FOUND
     assert result.status != NOT_FOUND
 
-
-# ---------------------------------------------------------------------------
-# T-1 / I-5: Empty puzzle folder produces a warning and header-only CSV
-# ---------------------------------------------------------------------------
 
 def test_run_benchmark_empty_folder_warns_and_writes_header_only(
     monkeypatch, tmp_path, caplog
@@ -505,16 +478,10 @@ def test_run_benchmark_empty_folder_warns_and_writes_header_only(
         )
 
     assert returned == out
-    # Warning logged
     assert "No .txt puzzle files" in caplog.text
-    # CSV written with header only — zero data rows
     rows = list(csv.DictReader(out.open(newline="", encoding="utf-8")))
     assert rows == []
 
-
-# ---------------------------------------------------------------------------
-# T-5: run_benchmark rejects runs=0
-# ---------------------------------------------------------------------------
 
 def test_run_benchmark_rejects_zero_runs(tmp_path):
     """run_benchmark must raise ValueError when runs < 1."""
@@ -528,10 +495,6 @@ def test_run_benchmark_rejects_zero_runs(tmp_path):
             output_path=tmp_path / "out.csv",
         )
 
-
-# ---------------------------------------------------------------------------
-# T-6 / C-3: Seed reproducibility — config.seed fallback when base_seed omitted
-# ---------------------------------------------------------------------------
 
 def test_run_benchmark_seed_fallback_to_config_seed(monkeypatch, tmp_path):
     """When base_seed is not given, run_benchmark must use config.seed as the
@@ -554,17 +517,14 @@ def test_run_benchmark_seed_fallback_to_config_seed(monkeypatch, tmp_path):
 
     monkeypatch.setattr(benchmark, "ALGORITHMS", {"Rec": recording_solver})
 
-    # Pass seed via config only (no explicit base_seed)
     run_benchmark(
         puzzles_folder=puzzles,
         algorithms=["Rec"],
         config=SolverConfig(time_limit=1.0, seed=99),
         runs=3,
-        # base_seed deliberately omitted
         output_path=tmp_path / "out.csv",
     )
 
-    # Seeds should be 99+0, 99+1, 99+2
     assert seen_seeds == [99, 100, 101]
 
 
@@ -595,17 +555,12 @@ def test_run_benchmark_explicit_base_seed_overrides_config_seed(
         algorithms=["Rec"],
         config=SolverConfig(time_limit=1.0, seed=99),
         runs=2,
-        base_seed=10,  # explicit → must win
+        base_seed=10,
         output_path=tmp_path / "out.csv",
     )
 
-    # Seeds should be 10+0, 10+1 (not 99-based)
     assert seen_seeds == [10, 11]
 
-
-# ---------------------------------------------------------------------------
-# I-4: SolverConfig validation
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kwargs", [
     {"time_limit": 0},

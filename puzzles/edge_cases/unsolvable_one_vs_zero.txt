@@ -1,0 +1,7 @@
+name: unsolvable_one_vs_zero
+difficulty: edge
+expected: unsolvable
+
+#00
+#1.
+##.

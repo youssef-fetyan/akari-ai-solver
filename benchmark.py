@@ -15,7 +15,7 @@ Imports / dependencies:
 
 Used by: interface.py (ALGORITHMS, run_one), main.py (run_benchmark).
 
-Planned contents (names only; see CONTRACTS.md C8):
+Contents (see CONTRACTS.md C8):
     - ALGORITHMS              (dict: "Backtracking" / "GA" / "MA" -> solver function)
     - run_one                 (sets elapsed_seconds and validated)
     - run_benchmark           (recursive scan of puzzles/, repeatable seeds, CSV output)
@@ -92,7 +92,6 @@ def _load_solver(module_name: str, function_name: str, label: str) -> SolverFunc
                 label, SolverUnavailableError,
                 f"module '{module_name}' was not found.",
             )
-        # The solver module exists but one of ITS imports is missing.
         return _placeholder_solver(
             label, SolverLoadError,
             f"module '{module_name}' failed to import: {exc}", exc,
@@ -178,7 +177,6 @@ def run_one(
     try:
         breakdown = evaluate(puzzle, result.placement)
     except (TypeError, ValueError) as exc:
-        # Never report zero errors for a failed evaluation: None = unknown.
         result.unlit = None
         result.conflicts = None
         result.deviation = None
@@ -239,6 +237,8 @@ def run_benchmark(
     runs: int = 1,
     base_seed: Optional[int] = None,
     output_path: str | Path = DEFAULT_OUTPUT_PATH,
+    progress: Optional[Callable[[str], None]] = None,
+    history_folder: Optional[str | Path] = None,
 ) -> Path:
     """Run selected algorithms over every .txt puzzle found recursively.
 
@@ -257,6 +257,14 @@ def run_benchmark(
     If a *running* solver crashes with an unexpected exception, the error is
     logged at ERROR level, a sentinel row (status ``SOLVER_ERROR``) is written
     to the CSV so the file stays well-formed, and the benchmark continues.
+
+    ``progress`` (optional) is called with one text line after every run, so a
+    long benchmark can show that it is alive. The CSV is flushed after every
+    row, so a partial file survives an interrupted run.
+
+    ``history_folder`` (optional): for every run that recorded a convergence
+    history (GA/MA with ``record_history``), save a PNG there. Needs
+    matplotlib; if it is missing, a warning is logged and plots are skipped.
 
     Returns the path of the generated CSV file.
     """
@@ -280,14 +288,12 @@ def run_benchmark(
         elif error_type is SolverUnavailableError:
             logger.warning("Skipping %s: %s", name, solver.unavailable_reason)
         else:
-            # Real load failure (e.g. broken import): log clearly and surface it.
             logger.error("Failed to load %s: %s", name, solver.unavailable_reason)
             solver(None, None)
     selected = runnable
 
     base_config = config if config is not None else SolverConfig(time_limit=10.0)
 
-    # Resolve the effective base seed: explicit argument > config.seed > 0.
     if base_seed is not None:
         effective_base_seed = base_seed
     elif base_config.seed is not None:
@@ -306,9 +312,14 @@ def run_benchmark(
             folder,
         )
 
+    total = len(puzzle_paths) * len(selected) * runs
+    done = 0
+    plots_enabled = history_folder is not None
+
     with output.open("w", newline="", encoding="utf-8") as csv_file:
         writer = csv.DictWriter(csv_file, fieldnames=CSV_COLUMNS)
         writer.writeheader()
+        csv_file.flush()
         for puzzle_path in puzzle_paths:
             try:
                 puzzle = load_puzzle(puzzle_path)
@@ -325,16 +336,9 @@ def run_benchmark(
                     try:
                         result = run_one(puzzle, algorithm_name, run_config)
                     except (SolverUnavailableError, SolverLoadError):
-                        # These indicate the solver was not registered as
-                        # runnable; they should not reach here, but re-raise
-                        # so the caller can see the problem clearly.
                         raise
                     except Exception as exc:
                         elapsed = time.perf_counter() - run_started
-                        # An unexpected solver crash must not abort the entire
-                        # benchmark.  Log at ERROR level, write a sentinel row
-                        # with measured elapsed time so the CSV stays intact,
-                        # and continue.
                         logger.error(
                             "Solver %s crashed on puzzle %s run %d (seed %d) "
                             "after %.6fs: %s",
@@ -360,10 +364,68 @@ def run_benchmark(
                             "bulbs": "",
                         })
                         writer.writerow(crash_row)
+                        csv_file.flush()
+                        done += 1
+                        if progress is not None:
+                            progress(
+                                f"[{done}/{total}] {puzzle.name} "
+                                f"{algorithm_name} seed={run_seed}: SOLVER_ERROR"
+                            )
                         continue
                     writer.writerow(_result_row(puzzle, result))
+                    csv_file.flush()
+                    done += 1
+                    if progress is not None:
+                        progress(
+                            f"[{done}/{total}] {puzzle.name} {algorithm_name} "
+                            f"seed={run_seed}: {result.status} "
+                            f"({result.elapsed_seconds:.2f} s)"
+                        )
+                    if plots_enabled and result.history:
+                        plots_enabled = _save_history_plot(
+                            puzzle, result, run_seed, history_folder
+                        )
 
     return output
+
+
+def _save_history_plot(
+    puzzle: Puzzle,
+    result: SolverResult,
+    seed: int,
+    folder: str | Path,
+) -> bool:
+    """Save one convergence PNG (file name includes the seed).
+
+    Uses matplotlib's Figure without pyplot, so no window or global state is
+    created. Returns False if matplotlib is not installed (the caller then
+    stops trying), True otherwise.
+    """
+    try:
+        from matplotlib.figure import Figure
+    except ImportError:
+        logger.warning(
+            "matplotlib is not installed: convergence plots are skipped. "
+            "Install it with 'pip install matplotlib'."
+        )
+        return False
+
+    destination = Path(folder)
+    destination.mkdir(parents=True, exist_ok=True)
+    figure = Figure(figsize=(6.4, 4.0))
+    axis = figure.subplots()
+    axis.plot(range(1, len(result.history) + 1), result.history)
+    axis.set_title(f"{result.algorithm} - {puzzle.name} (seed {seed})")
+    axis.set_xlabel("Generation (1 = initial population)")
+    axis.set_ylabel("Best weighted error")
+    axis.grid(True, alpha=0.3)
+    figure.tight_layout()
+    safe_name = "".join(
+        char if char.isalnum() or char in "-_" else "_"
+        for char in f"{puzzle.name}_{result.algorithm}_seed{seed}"
+    )
+    figure.savefig(destination / f"{safe_name}.png", dpi=120)
+    return True
 
 
 def plot_convergence(

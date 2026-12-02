@@ -56,9 +56,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         config = SolverConfig(
             time_limit=args.time_limit,
-            # seed in config acts as a fallback base seed for run_benchmark
-            # when base_seed is not given.  Here we also pass base_seed
-            # explicitly so the CLI --seed flag is always respected.
             seed=args.seed,
             record_history=args.record_history,
             population_size=args.population_size,
@@ -74,8 +71,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             algorithms=args.algorithms,
             config=config,
             runs=args.runs,
-            base_seed=args.seed,  # explicit: takes priority over config.seed
+            base_seed=args.seed,
             output_path=args.out,
+            progress=lambda line: print(line, flush=True),
+            history_folder=(
+                Path(args.out).parent / "convergence" if args.record_history else None
+            ),
         )
         print(f"Benchmark results saved to: {output}")
         return 0

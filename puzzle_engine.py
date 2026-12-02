@@ -34,17 +34,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 
-# ---------------------------------------------------------------------------
-# Exceptions
-# ---------------------------------------------------------------------------
-
 class PuzzleFormatError(Exception):
     """Raised when a puzzle file or string is malformed."""
 
-
-# ---------------------------------------------------------------------------
-# Data types
-# ---------------------------------------------------------------------------
 
 class NumberedCell(NamedTuple):
     """A numbered black cell with its position, required count, and adjacent whites."""
@@ -82,10 +74,6 @@ class ErrorBreakdown:
         return self.unlit + self.conflicts + self.deviation
 
 
-# ---------------------------------------------------------------------------
-# Puzzle (immutable)
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True, slots=True)
 class Puzzle:
     """Immutable Akari puzzle representation with precomputed structures.
@@ -93,41 +81,29 @@ class Puzzle:
     All public fields use immutable types (tuple, frozenset) so no solver can
     mutate the puzzle state.
     """
-    # --- dimensions ---
     rows: int
     cols: int
 
-    # --- metadata ---
     name: str
     difficulty: str
     expected: str
 
-    # --- raw grid (tuple of strings, each string is one row) ---
     raw_grid: tuple[str, ...]
 
-    # --- precomputed cell sets ---
     white_cells: tuple[tuple[int, int], ...]
     numbered_cells: tuple[NumberedCell, ...]
 
-    # --- segments (maximal runs of white cells) ---
     h_segments: tuple[tuple[tuple[int, int], ...], ...]
     v_segments: tuple[tuple[tuple[int, int], ...], ...]
 
-    # --- internal per-cell segment lookup (use visible_cells / h_segments / v_segments) ---
     _h_seg_index: dict = field(default_factory=dict, repr=False, compare=False)
     _v_seg_index: dict = field(default_factory=dict, repr=False, compare=False)
 
-    # --- forbidden / eligible ---
     forbidden_cells: frozenset[tuple[int, int]] = frozenset()
     eligible_cells: tuple[tuple[int, int], ...] = ()
 
-    # --- internal fast white-cell membership ---
     _white_set: frozenset = field(default=frozenset(), repr=False, compare=False)
 
-
-# ---------------------------------------------------------------------------
-# Parsing helpers
-# ---------------------------------------------------------------------------
 
 _VALID_GRID_CHARS = frozenset(".#01234")
 _HEADER_KEYS = frozenset(("name", "difficulty", "expected"))
@@ -141,15 +117,11 @@ def _parse_header_and_grid(text: str) -> tuple[dict[str, str], list[str]]:
     """
     lines = text.splitlines()
 
-    # Separate header lines from grid lines.
-    # Header lines are `key: value` lines before the first blank line (or
-    # before the first line that does not contain ':').
     header: dict[str, str] = {}
     idx = 0
 
     while idx < len(lines):
         stripped = lines[idx].strip()
-        # Blank line signals end of header section.
         if stripped == "":
             idx += 1
             break
@@ -161,19 +133,14 @@ def _parse_header_and_grid(text: str) -> tuple[dict[str, str], list[str]]:
             header[key] = value.strip()
             idx += 1
             continue
-        # Not a header line -- start of the grid (no blank separator).
         break
 
-    # Skip any blank lines between header and grid.
     while idx < len(lines) and lines[idx].strip() == "":
         idx += 1
 
-    # Remaining lines are the grid; trailing blank lines are allowed, but
-    # blank lines inside the grid are rejected.
     grid_rows: list[str] = []
     seen_trailing_blank = False
     for line in lines[idx:]:
-        # Remove all whitespace (handles spaces and tabs in hand-edited files).
         row = "".join(line.split())
         if row == "":
             seen_trailing_blank = True
@@ -215,10 +182,9 @@ def _build_puzzle(header: dict[str, str], grid_rows: list[str],
 
     raw_grid = tuple(grid_rows)
 
-    # --- classify cells ---
     white_list: list[tuple[int, int]] = []
     white_set: set[tuple[int, int]] = set()
-    black_numbered: list[tuple[int, int, int]] = []  # (r, c, num)
+    black_numbered: list[tuple[int, int, int]] = []
 
     for r in range(nrows):
         for c in range(ncols):
@@ -229,7 +195,6 @@ def _build_puzzle(header: dict[str, str], grid_rows: list[str],
             elif ch in "01234":
                 black_numbered.append((r, c, int(ch)))
 
-    # --- numbered cells with their adjacent whites ---
     _DIRS = ((-1, 0), (1, 0), (0, -1), (0, 1))
     numbered: list[NumberedCell] = []
     for r, c, num in black_numbered:
@@ -240,17 +205,14 @@ def _build_puzzle(header: dict[str, str], grid_rows: list[str],
                 adj.append((nr, nc))
         numbered.append(NumberedCell(r, c, num, tuple(adj)))
 
-    # --- forbidden cells (white neighbours of a 0-cell) ---
     forbidden: set[tuple[int, int]] = set()
     for nc in numbered:
         if nc.number == 0:
             for cell in nc.adjacent_whites:
                 forbidden.add(cell)
 
-    # --- eligible cells (white minus forbidden, in row-major order) ---
     eligible = tuple(cell for cell in white_list if cell not in forbidden)
 
-    # --- horizontal segments ---
     h_segments: list[tuple[tuple[int, int], ...]] = []
     for r in range(nrows):
         seg: list[tuple[int, int]] = []
@@ -264,7 +226,6 @@ def _build_puzzle(header: dict[str, str], grid_rows: list[str],
         if seg:
             h_segments.append(tuple(seg))
 
-    # --- vertical segments ---
     v_segments: list[tuple[tuple[int, int], ...]] = []
     for c in range(ncols):
         seg = []
@@ -278,7 +239,6 @@ def _build_puzzle(header: dict[str, str], grid_rows: list[str],
         if seg:
             v_segments.append(tuple(seg))
 
-    # --- per-cell segment index ---
     h_seg_index: dict[tuple[int, int], tuple[tuple[int, int], ...]] = {}
     for seg in h_segments:
         for cell in seg:
@@ -289,7 +249,6 @@ def _build_puzzle(header: dict[str, str], grid_rows: list[str],
         for cell in seg:
             v_seg_index[cell] = seg
 
-    # --- metadata (empty header values fall back cleanly) ---
     name = header.get("name") or fallback_name
     difficulty = header.get("difficulty") or "unknown"
     expected = header.get("expected") or "unknown"
@@ -331,10 +290,6 @@ def _validate_placement(
             )
 
 
-# ---------------------------------------------------------------------------
-# Public parsing API
-# ---------------------------------------------------------------------------
-
 def parse_puzzle(text: str) -> Puzzle:
     """Parse a puzzle from a text string.
 
@@ -359,10 +314,6 @@ def load_puzzle(filepath: str | Path) -> Puzzle:
     return _build_puzzle(header, grid_rows, fallback_name=fallback_name)
 
 
-# ---------------------------------------------------------------------------
-# Core functions
-# ---------------------------------------------------------------------------
-
 def visible_cells(puzzle: Puzzle, cell: tuple[int, int]) -> set[tuple[int, int]]:
     """Return the set of white cells a bulb at *cell* would illuminate.
 
@@ -385,7 +336,6 @@ def visible_cells(puzzle: Puzzle, cell: tuple[int, int]) -> set[tuple[int, int]]
         )
     h_seg = puzzle._h_seg_index[cell]
     v_seg = puzzle._v_seg_index[cell]
-    # Union the two segments; cell is in both so no double counting issues.
     return set(h_seg) | set(v_seg)
 
 
@@ -422,19 +372,15 @@ def evaluate(
     placement_set = frozenset(placement)
     sorted_bulbs = sorted(placement_set)
 
-    # --- unlit cells (bulb-driven illumination pass) ---
     lit: set[tuple[int, int]] = set()
     for bulb in sorted_bulbs:
         lit.update(puzzle._h_seg_index[bulb])
         lit.update(puzzle._v_seg_index[bulb])
     unlit_list = [c for c in puzzle.white_cells if c not in lit]
 
-    # --- conflicts (only inspect segments that contain >= 1 bulb) ---
     conflict_pairs: list[tuple[tuple[int, int], tuple[int, int]]] = []
     total_conflicts = 0
 
-    # Group sorted bulbs by their horizontal and vertical segments separately,
-    # keyed by each segment's unique first cell.
     h_buckets: dict[tuple[int, int], list[tuple[int, int]]] = {}
     v_buckets: dict[tuple[int, int], list[tuple[int, int]]] = {}
     for bulb in sorted_bulbs:
@@ -459,7 +405,6 @@ def evaluate(
 
     conflict_pairs.sort()
 
-    # --- deviation ---
     violated: list[tuple[int, int, int, int]] = []
     total_deviation = 0
     for nc in puzzle.numbered_cells:
@@ -478,10 +423,6 @@ def evaluate(
         violated_numbered=tuple(violated),
     )
 
-
-# ---------------------------------------------------------------------------
-# Gene <-> Placement conversion
-# ---------------------------------------------------------------------------
 
 def genes_to_placement(
     puzzle: Puzzle, genes: list[int] | tuple[int, ...]

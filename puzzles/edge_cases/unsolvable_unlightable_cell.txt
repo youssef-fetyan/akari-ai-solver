@@ -1,0 +1,7 @@
+name: unsolvable_unlightable_cell
+difficulty: edge
+expected: unsolvable
+
+0.0
+.#.
+...

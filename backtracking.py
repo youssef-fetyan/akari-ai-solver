@@ -13,7 +13,7 @@ Imports / dependencies:
 
 Used by: benchmark.py (via the ALGORITHMS dictionary).
 
-Planned contents (names only; see CONTRACTS.md C6):
+Contents (see CONTRACTS.md C6):
     - solve_backtracking                       (public entry point)
     - Internal helpers (names chosen by owner, not frozen): search routine,
       pruning checks, ordering heuristic, time/node-limit checks.
@@ -104,7 +104,6 @@ class _BacktrackingSolver:
         self._deadline = time.perf_counter() + config.time_limit
         self._max_nodes = config.max_nodes
 
-        # Read-only indexed structures derived from the immutable Puzzle.
         self._white_cells = puzzle.white_cells
         white_count = len(self._white_cells)
         cell_to_wi = {cell: idx for idx, cell in enumerate(self._white_cells)}
@@ -144,7 +143,6 @@ class _BacktrackingSolver:
         self._numbered_adj = tuple(numbered_adj)
         self._adj_numbered = tuple(tuple(lst) for lst in adj_numbered_lists)
 
-        # Mutable search state (reverted cleanly via _trail).
         self._cell_state = [
             _CellState.UNDECIDED if elig else _CellState.RULED_OUT
             for elig in is_eligible
@@ -163,11 +161,9 @@ class _BacktrackingSolver:
         self._numbered_queue: list[int] = []
         self._illum_queue: list[int] = []
 
-        # Best conflict-free legal partial placement found so far.
         self._best_placement: set[tuple[int, int]] = set()
         self._best_score = (self._unlit_count + self._shortfall, self._unlit_count)
 
-        # Search telemetry.
         self.nodes = 0
         self.backtracks = 0
         self.evaluations = 0
@@ -267,7 +263,6 @@ class _BacktrackingSolver:
         if not ok:
             return False
 
-        # Rule out every other eligible cell sharing a row/column segment.
         for peer_idx in self._vis_eligible[cell_idx]:
             if peer_idx == cell_idx:
                 continue
@@ -431,8 +426,6 @@ class _BacktrackingSolver:
 
         branch_cell = self._select_branch_cell()
 
-        # Value ordering: try placing a bulb first to make illumination
-        # progress quickly, then explore excluding the cell.
         for place_bulb in (True, False):
             self._consume_node()
             mark = len(self._trail)
@@ -449,9 +442,6 @@ class _BacktrackingSolver:
 
     def run(self) -> SolverResult:
         """Execute complete backtracking search and return a SolverResult."""
-        # Fast path: puzzle already satisfied by the empty placement (e.g., no
-        # white cells and no positive numbered constraints). Checked before the
-        # clock so trivially solved boards beat tight time limits.
         if self._is_solved_state():
             breakdown = self._evaluate_counted(set())
             if breakdown.total_error == 0:
@@ -465,7 +455,6 @@ class _BacktrackingSolver:
         try:
             self._consume_node()
 
-            # Static feasibility check and initial forced-move seeding.
             self._numbered_queue.clear()
             self._illum_queue.clear()
             feasible = True

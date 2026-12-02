@@ -13,7 +13,7 @@ Imports / dependencies:
 Used by: backtracking.py, genetic_algorithm.py, memetic_algorithm.py,
          benchmark.py, interface.py.
 
-Planned contents (names only; see CONTRACTS.md C5):
+Contents (see CONTRACTS.md C5):
     - SolverConfig
     - SolverResult
     - Status constants: SOLVED, PROVEN_UNSOLVABLE, TIMEOUT, NOT_FOUND
@@ -95,8 +95,6 @@ class SolverResult:
     status: str
     placement: set[tuple[int, int]] = field(default_factory=set)
 
-    # None means "not evaluated" (run_one sets real values, or leaves None
-    # when evaluate() fails, so a failure is never reported as zero errors).
     unlit: Optional[int] = None
     conflicts: Optional[int] = None
     deviation: Optional[int] = None

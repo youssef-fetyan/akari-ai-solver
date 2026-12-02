@@ -8,12 +8,13 @@ A university project comparing three solvers for **Akari (Light Up)** puzzles:
 
 The project includes a Tkinter GUI for solving and editing puzzles, and a batch benchmark runner that writes CSV results for the report.
 
-> **Status: Core Layer + Maya's infrastructure complete.**
-> - `puzzle_engine.py`, `validator.py`, and `tests/test_engine_validator.py` — implemented and passing (Fetyan).
-> - `solver_types.py`, `benchmark.py`, `main.py`, and `tests/test_integration.py` — implemented and passing (Maya).
-> - `backtracking.py`, `genetic_algorithm.py`, `memetic_algorithm.py`, `interface.py`, and their test sections — pending implementation by teammates.
+> **Status: all modules implemented and tested** (`python -m pytest`).
+> - `puzzle_engine.py`, `validator.py`: core model and independent rule checker (Fetyan).
+> - `solver_types.py`, `benchmark.py`, `main.py`: shared types, run/benchmark code path and entry point (Maya).
+> - `backtracking.py`, `genetic_algorithm.py`, `memetic_algorithm.py`: the three solvers (Khudair, Moaz, Zein).
+> - `interface.py`: Tkinter GUI with difficulty levels, "Compare all" and a convergence chart (Salah).
 >
-> **Read [`CONTRACTS.md`](CONTRACTS.md) before writing any code.** It is the frozen reference for every shared name, input and output.
+> **Read [`CONTRACTS.md`](CONTRACTS.md) before changing any shared name, input or output.** It is the frozen reference for them.
 
 ---
 
@@ -50,6 +51,7 @@ akari-project/
 ├── CONTRACTS.md             frozen shared contracts (C1-C10)
 ├── requirements.txt
 ├── .gitignore
+├── .gitattributes
 ├── main.py                  single entry point: GUI, or batch benchmark via a flag
 ├── puzzle_engine.py         Puzzle, parser, evaluate, gene <-> placement
 ├── validator.py             independent strict rule checker
@@ -58,36 +60,44 @@ akari-project/
 ├── genetic_algorithm.py     GA loop with optional repair_fn hook
 ├── memetic_algorithm.py     repair rules + GA loop call
 ├── benchmark.py             ALGORITHMS, run_one, batch runner, CSV, plots
-├── interface.py             Tkinter GUI
+├── make_benchmark_puzzles.py  generates the fixed-seed puzzle set (puzzles/7x7, 10x10, 14x14)
+├── summarize_results.py     summary tables from a benchmark CSV, GA vs MA convergence chart
+├── run_experiments.py       one-factor-at-a-time parameter study for GA and MA
+├── interface.py             Tkinter GUI (levels, Compare all, convergence chart)
 ├── puzzles/
-│   ├── 7x7/                 sample_easy.txt lives here
-│   ├── 10x10/
-│   ├── 14x14/
+│   ├── 7x7/                 sample_easy.txt + 10 generated puzzles
+│   ├── 10x10/               10 generated puzzles
+│   ├── 14x14/               10 generated puzzles
 │   ├── edge_cases/          hand-made unsolvable / degenerate puzzles
 │   └── custom/              puzzles saved from the GUI
 ├── results/                 CSVs and plots (git-ignored)
 └── tests/
     ├── test_engine_validator.py
     ├── test_solvers.py
-    └── test_integration.py
+    ├── test_integration.py
+    ├── test_interface.py
+    ├── test_interface_compare.py
+    └── (further solver tests: BT efficiency, GA crossover rate, MA evaluation count / final guard)
 ```
 
 Dependency direction (no cycles): `solver_types`, `puzzle_engine` and `validator` import nothing from the project. Solvers import the engine and types. MA imports GA, and GA never imports MA. `benchmark` imports the solvers, `interface` imports `benchmark`, and `main` imports `interface` or `benchmark` lazily.
 
 ---
 
-## Setup and run (placeholders, to be finalised before delivery)
+## Setup and run
 
 Requires **Python 3.10+**.
 
 ```bash
-# 1. Create and activate a virtual environment   (TBD: confirm commands per OS)
+# 1. Create and activate a virtual environment
 python -m venv .venv
+#    Windows:      .venv\Scripts\activate
+#    Linux / macOS: source .venv/bin/activate
 
 # 2. Install dependencies                        (matplotlib is optional, pytest is for tests)
 pip install -r requirements.txt
 
-# 3. Launch the GUI                              (TBD once interface.py exists)
+# 3. Launch the GUI
 python main.py
 
 # 4. Run a batch benchmark                       (flags are documented in CONTRACTS.md C10)
@@ -98,6 +108,42 @@ python -m pytest
 ```
 
 Note: use `python -m pytest` (not bare `pytest`) so the project root is on the import path.
+
+---
+
+## Benchmark and experiments
+
+Run everything from the project root.
+
+```bash
+# Generate the benchmark puzzles (fixed seeds, same files every time)
+python make_benchmark_puzzles.py
+
+# Main benchmark: all puzzles, 3 algorithms, 3 runs, 10 s limit
+python main.py --benchmark --runs 3 --record-history --time-limit 10
+
+# Summary tables (results/summary.csv and results/summary.md)
+python summarize_results.py
+
+# One chart with the GA and MA convergence curves on the same puzzle
+python summarize_results.py --overlay puzzles/14x14/gen_14x14_02.txt
+
+# Edge cases (unsolvable and degenerate puzzles), kept out of the main benchmark
+python main.py --benchmark --puzzles puzzles/edge_cases --runs 1 --time-limit 2 --out results/edge_cases.csv
+python summarize_results.py --csv results/edge_cases.csv --out-dir results/edge
+
+# Parameter study (population, mutation, crossover, weights for GA; repair rate for MA)
+python run_experiments.py --only population mutation crossover weights --runs 5 --time-limit 3
+python run_experiments.py --only repair
+```
+
+The generated puzzles are solvable by construction but may have more than one solution, unlike published Akari puzzles. Success rates depend on the time limit, so always report the limit next to them.
+
+---
+
+## GUI
+
+`python main.py` opens the window. Pick **Easy 7×7**, **Medium 10×10** or **Hard 14×14** to generate a random puzzle that always has a solution (difficulty here means size only), or open a puzzle file. **Run** solves with the selected algorithm; **Compare all** runs Backtracking, GA and MA on the same puzzle and seed, then shows a comparison table and a convergence chart. GA/MA parameters and weights are behind the "GA / MA settings and weights" toggle.
 
 ---
 
@@ -123,9 +169,9 @@ expected: solvable
 
 ---
 
-## Usage Examples for Teammates
+## Usage examples
 
-The core layer (`puzzle_engine.py` and `validator.py`) is ready. Here is how every other module should import and call it:
+The core layer (`puzzle_engine.py` and `validator.py`) is shared by every other module. Here is how to import and call it:
 
 ```python
 # --- Loading a puzzle ---
@@ -167,9 +213,22 @@ report = validate_solution(puzzle, placement)           # ValidationReport: .val
 
 ---
 
-## Report / delivery checklist (placeholder)
+## Report / delivery checklist
 
+Done:
+
+- [x] All modules implemented, tests pass (`python -m pytest`)
+- [x] Benchmark puzzle set generated (7x7, 10x10, 14x14) and main benchmark run
+- [x] Edge cases run (Backtracking proves unsolvable, GA and MA time out)
+- [x] GA parameter study run (population, mutation, crossover, weights)
+
+To do:
+
+- [ ] MA repair-rate experiment at full size (`python run_experiments.py --only repair`)
+- [ ] Decide how the results reach the report: `results/*` is git-ignored, so the CSVs and plots are not in the repository
 - [ ] Each member's report section
-- [ ] Final benchmark CSVs and plots
+- [ ] Architecture diagram and one flowchart per algorithm
+- [ ] Remove or update `AKARI_PROJECT_CONTEXT.md` (its status section is out of date)
+- [ ] Clean up AI-style banner comments (`# ----` separators)
 - [ ] Fresh-clone run test
 - [ ] Oral-defence rehearsal (each member explains their own file)

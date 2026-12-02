@@ -1,0 +1,7 @@
+name: forced_four
+difficulty: edge
+expected: solvable
+
+...
+.4.
+...
