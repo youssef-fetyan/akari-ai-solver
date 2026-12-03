@@ -6,10 +6,10 @@ Purpose:
     in the project's puzzle folders (puzzles/7x7, puzzles/10x10, puzzles/14x14),
     ready for ``python main.py --benchmark``.
 
-Every puzzle comes from ``interface.generate_grid`` (solvable by construction)
-and its planted solution is re-checked with the independent validator before
-the file is written. Seeds are fixed, so running this script again on a clean
-folder produces the same puzzles.
+Every puzzle comes from ``puzzle_generator.generate_grid`` (solvable by
+construction) and its planted solution is re-checked with the independent
+validator before the file is written. Seeds are fixed, so running this script
+again on a clean folder produces the same puzzles.
 
 Usage:
     python make_benchmark_puzzles.py                # 10 puzzles per level
@@ -25,15 +25,25 @@ import argparse
 import random
 from pathlib import Path
 
-from interface import LEVELS, generate_grid, grid_to_puzzle, puzzle_to_text
+from puzzle_generator import LEVELS, generate_grid, grid_to_puzzle, puzzle_to_text
 from validator import validate_solution
 
 PUZZLES_DIR = Path(__file__).resolve().parent / "puzzles"
 BASE_SEED = 20260
+DEFAULT_DESCRIPTION = (
+    "Generate a reproducible benchmark set of random solvable Akari puzzles "
+    "in puzzles/7x7, puzzles/10x10, and puzzles/14x14."
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1].strip())
+    doc_parts = (__doc__ or "").split("\n\n")
+    description = (
+        doc_parts[1].strip()
+        if len(doc_parts) > 1 and doc_parts[1].strip()
+        else DEFAULT_DESCRIPTION
+    )
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--count", type=int, default=10,
                         help="Puzzles per level (default 10).")
     parser.add_argument("--seed", type=int, default=BASE_SEED,

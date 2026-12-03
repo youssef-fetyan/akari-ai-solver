@@ -58,8 +58,18 @@ from puzzle_engine import (
     evaluate,
     illuminated_cells,
     load_puzzle,
-    parse_puzzle,
-    visible_cells,
+)
+from puzzle_generator import (
+    CELL_CYCLE,
+    LEVELS,
+    MAX_SIZE,
+    blank_grid,
+    cycle_cell_char,
+    edit_grid,
+    generate_grid,
+    grid_to_puzzle,
+    puzzle_to_text,
+    write_puzzle,
 )
 from solver_types import SOLVED, SolverConfig, SolverResult
 
@@ -68,12 +78,6 @@ Cell = tuple[int, int]
 PUZZLES_DIR = Path(__file__).resolve().parent / "puzzles"
 DEFAULT_PUZZLE = PUZZLES_DIR / "7x7" / "sample_easy.txt"
 POLL_MS = 100
-
-LEVELS: dict[str, tuple[int, int]] = {
-    "Easy": (7, 7),
-    "Medium": (10, 10),
-    "Hard": (14, 14),
-}
 
 COLOR_APP_BG = "#f3f5fa"
 COLOR_CARD = "#ffffff"
@@ -420,29 +424,6 @@ def x_ticks(x_count: int, log_x: bool) -> list[tuple[int, float]]:
 LOG_X_FROM = 50
 
 
-CELL_CYCLE = ".#01234"
-MAX_SIZE = 14
-
-
-def cycle_cell_char(char: str, step: int = 1) -> str:
-    """Next (step=1) or previous (step=-1) cell type in ``CELL_CYCLE``."""
-    return CELL_CYCLE[(CELL_CYCLE.index(char) + step) % len(CELL_CYCLE)]
-
-
-def edit_grid(
-    grid: tuple[str, ...], row: int, col: int, step: int = 1
-) -> tuple[str, ...]:
-    """A new grid with one cell cycled; the input grid is not modified."""
-    line = grid[row]
-    new_line = line[:col] + cycle_cell_char(line[col], step) + line[col + 1:]
-    return grid[:row] + (new_line,) + grid[row + 1:]
-
-
-def blank_grid(rows: int, cols: int) -> tuple[str, ...]:
-    """An all-white grid."""
-    return tuple("." * cols for _ in range(rows))
-
-
 def cell_at(
     x: float, y: float, left: int, top: int, size: int, rows: int, cols: int
 ) -> Optional[Cell]:
@@ -454,94 +435,6 @@ def cell_at(
     if 0 <= row < rows and 0 <= col < cols:
         return (row, col)
     return None
-
-
-def puzzle_to_text(
-    name: str, difficulty: str, expected: str, grid: tuple[str, ...]
-) -> str:
-    """Canonical puzzle file text (CONTRACTS.md C2): header, blank line, grid."""
-
-    def clean(value: str) -> str:
-        return " ".join(str(value).split()) or "unknown"
-
-    lines = [
-        f"name: {clean(name)}",
-        f"difficulty: {clean(difficulty)}",
-        f"expected: {clean(expected)}",
-        "",
-        *grid,
-    ]
-    return "\n".join(lines) + "\n"
-
-
-def grid_to_puzzle(
-    grid: tuple[str, ...], name: str, difficulty: str, expected: str
-) -> Puzzle:
-    """Build a Puzzle from a grid by going through the engine's own parser."""
-    return parse_puzzle(puzzle_to_text(name, difficulty, expected, grid))
-
-
-def write_puzzle(path: Path, puzzle: Puzzle) -> Puzzle:
-    """Save ``puzzle`` in the canonical format; the name becomes the file stem.
-
-    Returns the puzzle as saved (re-parsed from the text that was written).
-    """
-    saved = grid_to_puzzle(
-        puzzle.raw_grid, path.stem, puzzle.difficulty, puzzle.expected
-    )
-    text = puzzle_to_text(
-        saved.name, saved.difficulty, saved.expected, saved.raw_grid
-    )
-    path.write_text(text, encoding="utf-8", newline="\n")
-    return saved
-
-
-def generate_grid(
-    rows: int,
-    cols: int,
-    rng: random.Random,
-    black_density: float = 0.18,
-    numbered_share: float = 0.6,
-) -> tuple[tuple[str, ...], set[Cell]]:
-    """Random puzzle that is solvable by construction.
-
-    1. Scatter black cells.
-    2. Plant a solution: go through the white cells in random order and put a
-       bulb on every cell that is not lit yet. A cell that is not lit is not
-       seen by any bulb, so the new bulb never conflicts with an old one, and
-       in the end every white cell is lit.
-    3. Turn some black cells into numbered cells whose number is the real count
-       of planted bulbs next to them.
-
-    The planted placement is a valid solution (zero unlit, conflicts and
-    deviation). Returns ``(grid, planted_bulbs)``.
-    """
-    base = tuple(
-        "".join("#" if rng.random() < black_density else "." for _ in range(cols))
-        for _ in range(rows)
-    )
-    puzzle = grid_to_puzzle(base, "generated", "custom", "solvable")
-
-    whites = list(puzzle.white_cells)
-    rng.shuffle(whites)
-    bulbs: set[Cell] = set()
-    lit: set[Cell] = set()
-    for cell in whites:
-        if cell not in lit:
-            bulbs.add(cell)
-            lit |= visible_cells(puzzle, cell)
-
-    out = [list(line) for line in base]
-    for row in range(rows):
-        for col in range(cols):
-            if base[row][col] != "#" or rng.random() >= numbered_share:
-                continue
-            count = sum(
-                (row + dr, col + dc) in bulbs
-                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
-            )
-            out[row][col] = str(count)
-    return tuple("".join(line) for line in out), bulbs
 
 
 class _ResultHolder:
@@ -683,6 +576,7 @@ class AkariApp(ttk.Frame):
         self.result: Optional[SolverResult] = None
         self._holder = _ResultHolder()
         self._worker: Optional[threading.Thread] = None
+        self._comparison_window: Optional[ComparisonWindow] = None
         self.edit_var = tk.BooleanVar(value=False)
         self._geom: Optional[tuple[int, int, int]] = None
 
@@ -801,10 +695,11 @@ class AkariApp(ttk.Frame):
 
         editor = ttk.Frame(puzzle_card, style="Inner.TFrame")
         editor.pack(fill="x", pady=(10, 0))
-        ttk.Checkbutton(
+        self.edit_check = ttk.Checkbutton(
             editor, text="Edit cells", variable=self.edit_var,
             command=self._on_edit_toggle, style="Card.TCheckbutton",
-        ).pack(side="left")
+        )
+        self.edit_check.pack(side="left")
         self.new_button = ttk.Button(editor, text="Blank grid\u2026", command=self._on_new)
         self.new_button.pack(side="right")
         ttk.Label(
@@ -822,12 +717,12 @@ class AkariApp(ttk.Frame):
             row=0, column=0, sticky="w", pady=2,
         )
         self.algo_var = tk.StringVar(value=next(iter(ALGORITHMS)))
-        algo_box = ttk.Combobox(
+        self.algo_box = ttk.Combobox(
             basic, textvariable=self.algo_var, values=list(ALGORITHMS),
             state="readonly", width=14,
         )
-        algo_box.grid(row=0, column=1, sticky="w", pady=2, padx=(10, 0))
-        algo_box.bind("<<ComboboxSelected>>", lambda _e: self._update_field_states())
+        self.algo_box.grid(row=0, column=1, sticky="w", pady=2, padx=(10, 0))
+        self.algo_box.bind("<<ComboboxSelected>>", lambda _e: self._update_field_states())
 
         basic_row, advanced_row = 1, 0
         for key, label, default, hint in FIELD_SPECS:
@@ -931,14 +826,20 @@ class AkariApp(ttk.Frame):
         return self._worker is not None and self._worker.is_alive()
 
     def _set_busy(self, busy: bool) -> None:
-        """Lock the buttons that would change the puzzle while a solver runs."""
+        """Lock controls that mutate the puzzle or solver settings while running."""
         flag = ["disabled"] if busy else ["!disabled"]
-        buttons = (
+        controls = (
             self.run_button, self.compare_button, self.open_button,
             self.new_button, self.save_button, *self.level_buttons,
+            self.edit_check, self.algo_box,
         )
-        for button in buttons:
-            button.state(flag)
+        for widget in controls:
+            widget.state(flag)
+        if busy:
+            for entry in self.entries.values():
+                entry.state(["disabled"])
+        else:
+            self._update_field_states()
 
     def _on_edit_toggle(self) -> None:
         self.canvas.config(cursor="hand2" if self.edit_var.get() else "")
@@ -1028,19 +929,35 @@ class AkariApp(ttk.Frame):
         self.set_puzzle(saved)
         self.status_var.set(f"Saved to {filename}")
 
+    def _active_field_keys(self) -> set[str]:
+        """Return parameter keys that are currently both visible and enabled."""
+        used = FIELDS_USED.get(self.algo_var.get(), set(self.vars))
+        if not self.advanced_frame.winfo_manager():
+            return used & set(BASIC_FIELDS)
+        return used
+
+    def _build_ui_config(self) -> SolverConfig:
+        """Build a SolverConfig from currently active (visible & enabled) fields.
+
+        Hidden or algorithm-disabled fields fall back to their defaults so
+        switching algorithms or collapsing the advanced panel never triggers
+        unexpected validation errors from fields the user cannot edit.
+        """
+        active = self._active_field_keys()
+        defaults = {key: default for key, _label, default, _hint in FIELD_SPECS}
+        return build_config({
+            key: var.get() if key in active else defaults[key]
+            for key, var in self.vars.items()
+        })
+
     def _on_run(self) -> None:
         if self._worker is not None and self._worker.is_alive():
             return
         if self.puzzle is None:
             messagebox.showinfo("No puzzle", "Open a puzzle first.")
             return
-        used = FIELDS_USED.get(self.algo_var.get(), set(self.vars))
-        defaults = {key: default for key, _label, default, _hint in FIELD_SPECS}
         try:
-            config = build_config({
-                key: var.get() if key in used else defaults[key]
-                for key, var in self.vars.items()
-            })
+            config = self._build_ui_config()
         except ValueError as exc:
             messagebox.showerror("Invalid settings", str(exc))
             return
@@ -1068,12 +985,27 @@ class AkariApp(ttk.Frame):
         """UI thread: check the holder; redraw when a result has appeared."""
         item = self._holder.take()
         if item is None:
-            self.after(POLL_MS, self._poll)
-            return
+            if self._worker is not None and not self._worker.is_alive():
+                # Re-check once in case the worker delivered right before exit.
+                item = self._holder.take()
+            if item is None:
+                if self._worker is None or not self._worker.is_alive():
+                    self._worker = None
+                    self._set_busy(False)
+                    self.result = None
+                    self._clear_result_panel()
+                    text = "Worker thread terminated unexpectedly without returning a result."
+                    self.status_var.set("Run failed.")
+                    self.message_var.set(text)
+                    self._redraw()
+                    return
+                self.after(POLL_MS, self._poll)
+                return
 
         kind, payload = item
         if self._worker is not None:
             self._worker.join(timeout=1.0)
+            self._worker = None
         self._set_busy(False)
         if kind == "ok":
             self.result = payload
@@ -1098,7 +1030,7 @@ class AkariApp(ttk.Frame):
             messagebox.showinfo("No puzzle", "Open a puzzle first.")
             return
         try:
-            config = build_config({key: var.get() for key, var in self.vars.items()})
+            config = self._build_ui_config()
         except ValueError as exc:
             messagebox.showerror("Invalid settings", str(exc))
             return
@@ -1126,9 +1058,6 @@ class AkariApp(ttk.Frame):
         self, runs: list[ComparisonRun], errors: dict[str, str]
     ) -> None:
         """UI thread: show the winner on the board and open the comparison window."""
-        if self._worker is not None:
-            self._worker.join(timeout=1.0)
-        self._set_busy(False)
         if not runs:
             self.result = None
             self._clear_result_panel()
@@ -1154,7 +1083,22 @@ class AkariApp(ttk.Frame):
             + f". The board and result panel show {shown_name}."
         )
         self._redraw()
-        ComparisonWindow(self.winfo_toplevel(), self.puzzle, runs, errors)
+        existing = self._comparison_window
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.destroy()
+            except tk.TclError:
+                pass
+        win = ComparisonWindow(self.winfo_toplevel(), self.puzzle, runs, errors)
+        self._comparison_window = win
+        win.bind(
+            "<Destroy>",
+            lambda e, w=win: setattr(self, "_comparison_window", None)
+            if e.widget is w and self._comparison_window is w
+            else None,
+        )
+        win.lift()
 
     def _clear_result_panel(self) -> None:
         for var in self.result_vars.values():
@@ -1395,7 +1339,11 @@ class ComparisonWindow(tk.Toplevel):
                 fill=SERIES_COLORS.get(name, "#8e24aa"),
                 font=("Segoe UI", 10, "bold"),
             )
-            legend_x = canvas.bbox(item)[0] - 14
+            bbox = canvas.bbox(item)
+            if bbox is not None:
+                legend_x = bbox[0] - 14
+            else:
+                legend_x -= max(40, len(name) * 9 + 24)
 
 
 def launch_gui() -> None:
