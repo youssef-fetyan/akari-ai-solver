@@ -8,11 +8,11 @@ A university project comparing three solvers for **Akari (Light Up)** puzzles:
 
 The project includes a Tkinter GUI for solving and editing puzzles, and a batch benchmark runner that writes CSV results for the report.
 
-> **Status: all modules implemented and tested** (`python -m pytest`).
+> **Status: all modules implemented and tested** (`pytest`).
 > - `puzzle_engine.py`, `validator.py`: core model and independent rule checker (Fetyan).
 > - `solver_types.py`, `benchmark.py`, `main.py`: shared types, run/benchmark code path and entry point (Maya).
 > - `backtracking.py`, `genetic_algorithm.py`, `memetic_algorithm.py`: the three solvers (Khudair, Moaz, Zein).
-> - `interface.py`: Tkinter GUI with difficulty levels, "Compare all" and a convergence chart (Salah).
+> - `puzzle_generator.py`, `interface.py`: headless puzzle generator/serialization and Tkinter GUI with difficulty levels, "Compare all" and a convergence chart (Salah).
 >
 > **Read [`CONTRACTS.md`](CONTRACTS.md) before changing any shared name, input or output.** It is the frozen reference for them.
 
@@ -49,11 +49,13 @@ The assignment text is authoritative; this is a working summary. The board is a 
 akari-project/
 ├── README.md
 ├── CONTRACTS.md             frozen shared contracts (C1-C10)
+├── pyproject.toml           pytest configuration (pythonpath and testpaths)
 ├── requirements.txt
 ├── .gitignore
 ├── .gitattributes
 ├── main.py                  single entry point: GUI, or batch benchmark via a flag
 ├── puzzle_engine.py         Puzzle, parser, evaluate, gene <-> placement
+├── puzzle_generator.py      headless puzzle generation, editing and .txt serialization
 ├── validator.py             independent strict rule checker
 ├── solver_types.py          SolverConfig, SolverResult, status constants
 ├── backtracking.py          complete search
@@ -68,6 +70,8 @@ akari-project/
 │   ├── 7x7/                 sample_easy.txt + 10 generated puzzles
 │   ├── 10x10/               10 generated puzzles
 │   ├── 14x14/               10 generated puzzles
+│   ├── hard/                7 verified hard 10x10 and 14x14 stress-test puzzles
+│   ├── public/              5 authentic published Akari puzzles (7x7, 10x10, 14x14) + SOURCES.md
 │   ├── edge_cases/          hand-made unsolvable / degenerate puzzles
 │   └── custom/              puzzles saved from the GUI
 ├── results/                 CSVs and plots (git-ignored)
@@ -77,10 +81,12 @@ akari-project/
     ├── test_integration.py
     ├── test_interface.py
     ├── test_interface_compare.py
-    └── (further solver tests: BT efficiency, GA crossover rate, MA evaluation count / final guard)
+    ├── test_hard_puzzles.py
+    ├── test_public_puzzles.py
+    └── (further solver and regression tests)
 ```
 
-Dependency direction (no cycles): `solver_types`, `puzzle_engine` and `validator` import nothing from the project. Solvers import the engine and types. MA imports GA, and GA never imports MA. `benchmark` imports the solvers, `interface` imports `benchmark`, and `main` imports `interface` or `benchmark` lazily.
+Dependency direction (no cycles): `solver_types`, `puzzle_engine` and `validator` import nothing from the project. `puzzle_generator` imports only `puzzle_engine` (never `tkinter`), keeping CLI dataset generation headless. Solvers import the engine and types. MA imports GA, and GA never imports MA. `benchmark` imports the solvers, `interface` imports `benchmark` and `puzzle_generator`, and `main` imports `interface` or `benchmark` lazily.
 
 ---
 
@@ -104,10 +110,10 @@ python main.py
 python main.py --benchmark
 
 # 5. Run the tests                               (run from the project root)
-python -m pytest
+pytest
 ```
 
-Note: use `python -m pytest` (not bare `pytest`) so the project root is on the import path.
+`pyproject.toml` configures `pythonpath = ["."]` and `testpaths = ["tests"]`, so plain `pytest` works directly from the project root.
 
 ---
 
@@ -128,6 +134,10 @@ python summarize_results.py
 # One chart with the GA and MA convergence curves on the same puzzle
 python summarize_results.py --overlay puzzles/14x14/gen_14x14_02.txt
 
+# Publicly available benchmark puzzles (7x7, 10x10, 14x14; see puzzles/public/SOURCES.md)
+python main.py --benchmark --puzzles puzzles/public --runs 3 --time-limit 10 --out results/public_puzzles.csv
+python summarize_results.py --csv results/public_puzzles.csv --out-dir results/public
+
 # Edge cases (unsolvable and degenerate puzzles), kept out of the main benchmark
 python main.py --benchmark --puzzles puzzles/edge_cases --runs 1 --time-limit 2 --out results/edge_cases.csv
 python summarize_results.py --csv results/edge_cases.csv --out-dir results/edge
@@ -137,7 +147,7 @@ python run_experiments.py --only population mutation crossover weights --runs 5 
 python run_experiments.py --only repair --runs 5 --time-limit 3 --merge
 ```
 
-The generated puzzles are solvable by construction but may have more than one solution, unlike published Akari puzzles. Success rates depend on the time limit, so always report the limit next to them.
+The generated puzzles (`puzzles/7x7`, `10x10`, `14x14`) are solvable by construction but may have more than one solution, unlike published Akari puzzles. The `puzzles/hard/` directory adds 7 verified solvable 10×10 and 14×14 puzzles that require real backtracking branching and multi-generation memetic search (included automatically in the main benchmark, or runnable on their own via `--puzzles puzzles/hard`). The `puzzles/public/` directory provides 5 authentic, unique-solution puzzles sourced from public Akari collections (`puzzle-light-up.com`, Wikipedia, and `janko.at/Raetsel/Akari`, documented with exact citations in `puzzles/public/SOURCES.md`; included in the default benchmark or runnable standalone via `--puzzles puzzles/public`). Success rates depend on the time limit, so always report the limit next to them.
 
 ---
 
@@ -217,8 +227,8 @@ report = validate_solution(puzzle, placement)           # ValidationReport: .val
 
 Done:
 
-- [x] All modules implemented, tests pass (`python -m pytest`)
-- [x] Benchmark puzzle set generated (7x7, 10x10, 14x14) and main benchmark run
+- [x] All modules implemented, tests pass (`pytest`)
+- [x] Benchmark puzzle set generated (7x7, 10x10, 14x14) plus verified `puzzles/hard/` stress-test suite and main benchmark run
 - [x] Edge cases run (Backtracking proves unsolvable, GA and MA time out)
 - [x] GA parameter study run (population, mutation, crossover, weights)
 - [x] MA repair-rate experiment run (`python run_experiments.py --only repair --runs 5 --time-limit 3 --merge`)
