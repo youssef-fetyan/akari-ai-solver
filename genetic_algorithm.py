@@ -59,6 +59,10 @@ TOURNAMENT_SIZE = 3
 ELITE_COUNT = 1
 INITIAL_DENSITY_RANGE = (0.05, 0.35)
 
+STAGNATION_BOOST_AFTER = 20
+STAGNATION_RESTART_MIN = 45
+CATACLYSM_FLIP_RATE = 0.15
+
 RepairFn = Callable[[Puzzle, "list[int]", random.Random], Sequence[int]]
 """repair_fn(puzzle, gene_vector, random_generator) -> repaired gene vector."""
 
@@ -121,6 +125,23 @@ def _tournament_select(
     return winner
 
 
+def _select_parent_pair(
+    errors: Sequence[float], size: int, rng: random.Random
+) -> tuple[int, int]:
+    """Select two parent indices via tournament selection, avoiding self-pairing."""
+    idx_a = _tournament_select(errors, size, rng)
+    idx_b = _tournament_select(errors, size, rng)
+    n = len(errors)
+    if n > 1 and idx_b == idx_a:
+        for _ in range(3):
+            idx_b = _tournament_select(errors, size, rng)
+            if idx_b != idx_a:
+                break
+        if idx_b == idx_a:
+            idx_b = (idx_a + 1 + rng.randrange(n - 1)) % n
+    return idx_a, idx_b
+
+
 def _two_point_crossover(
     parent_a: Sequence[int], parent_b: Sequence[int], rng: random.Random
 ) -> list[int]:
@@ -128,12 +149,20 @@ def _two_point_crossover(
 
     Genes are in row-major order, so contiguous slices are board bands.
     Always returns a new list; the parents are never modified or aliased.
+    For ``n >= 2``, cut points are chosen strictly distinct (and not ``(0, n)``)
+    so crossover always splices genes from both parents.
     """
     n = len(parent_a)
-    cut_1 = rng.randrange(n + 1)
-    cut_2 = rng.randrange(n + 1)
-    if cut_1 > cut_2:
-        cut_1, cut_2 = cut_2, cut_1
+    if n < 2:
+        cut_1 = rng.randrange(n + 1)
+        cut_2 = rng.randrange(n + 1)
+        if cut_1 > cut_2:
+            cut_1, cut_2 = cut_2, cut_1
+    else:
+        cut_1 = rng.randrange(n)
+        cut_2 = rng.randrange(cut_1 + 1, n + 1)
+        if cut_1 == 0 and cut_2 == n:
+            cut_2 = rng.randrange(1, n)
     return list(parent_a[:cut_1]) + list(parent_b[cut_1:cut_2]) + list(parent_a[cut_2:])
 
 
@@ -160,6 +189,12 @@ def _checked_repair(repaired: Sequence[int], n_genes: int) -> list[int]:
     return list(repaired)
 
 
+def _deadline_checker(time_limit: float) -> Callable[[], bool]:
+    """Return a zero-arg predicate that turns True once ``time_limit`` elapses."""
+    deadline = time.perf_counter() + time_limit
+    return lambda: time.perf_counter() >= deadline
+
+
 def solve_ga(puzzle: Puzzle, config: SolverConfig) -> SolverResult:
     """Plain genetic algorithm (no repair hook). Entry point for benchmark."""
     return run_ga(puzzle, config)
@@ -182,9 +217,10 @@ def run_ga(
     If ``repair_fn`` is given, each new offspring (after crossover and
     mutation) goes through this lifecycle:
 
-    1. One random draw ``rng.random() < repair_rate`` decides whether this
-       offspring is repaired (the draw happens for every offspring when a hook
-       is supplied, so rate 0.0 never repairs and rate 1.0 always repairs).
+    1. When ``repair_rate > 0.0``, one random draw ``rng.random() < repair_rate``
+       decides whether this offspring is repaired (when ``repair_rate <= 0.0``,
+       no draw is consumed, so MA with ``repair_rate=0.0`` follows the exact
+       same PRNG stream as plain GA).
     2. If not repaired: evaluate once, as in the plain GA.
     3. If repaired: evaluate the offspring (counted), call
        ``repair_fn(puzzle, genes, rng)``, then evaluate the returned vector
@@ -212,6 +248,7 @@ def run_ga(
     set ``result.algorithm`` itself.
     """
     started = time.perf_counter()
+    deadline = started + config.time_limit
     rng = random.Random(config.seed)
 
     n_genes = len(puzzle.eligible_cells)
@@ -263,13 +300,22 @@ def run_ga(
                 best_breakdown = breakdown
         if solved:
             raise _StopSearch(SOLVED)
-        if time.perf_counter() - started >= config.time_limit:
+        if time.perf_counter() >= deadline:
             raise _StopSearch(TIMEOUT)
         return werr
 
     def record_history() -> None:
         if config.record_history:
+            if best_key is None:
+                raise RuntimeError("Cannot record history before any evaluation.")
             history.append(best_key[0])
+
+    def process_offspring(child: list[int]) -> None:
+        if repair_fn is not None and repair_rate > 0.0 and rng.random() < repair_rate:
+            score(child, track=False)
+            child = _checked_repair(repair_fn(puzzle, child, rng), n_genes)
+        next_population.append(child)
+        next_errors.append(score(child))
 
     status = NOT_FOUND
     try:
@@ -277,36 +323,84 @@ def run_ga(
         errors = [score(genes) for genes in population]
         record_history()
 
+        epoch_best_error = min(errors)
+        stagnant_gens = 0
+        restart_after = max(STAGNATION_RESTART_MIN, n_genes // 2)
+        low_density, high_density = INITIAL_DENSITY_RANGE
+
         while config.max_generations is None or generations < config.max_generations:
             generations += 1
 
             order = sorted(range(pop_size), key=errors.__getitem__)
+            restarting = (
+                mutation_rate > 0.0
+                and n_genes > 0
+                and stagnant_gens >= restart_after
+            )
+            if restarting:
+                # Flush the trapped basin while keeping global best_genes/best_key
+                # intact and preserving exact per-generation evaluation counts.
+                next_population = [list(population[i]) for i in order[-elite_count:]] if elite_count else []
+                next_errors = [errors[i] for i in order[-elite_count:]] if elite_count else []
+                anchor = population[order[0]]
+                offspring_slots = pop_size - len(next_population)
+                cataclysm_slots = offspring_slots // 2
+                for slot in range(offspring_slots):
+                    if slot < cataclysm_slots:
+                        child = list(anchor)
+                        _mutate(child, CATACLYSM_FLIP_RATE, rng)
+                    else:
+                        density = rng.uniform(low_density, high_density)
+                        child = [1 if rng.random() < density else 0 for _ in range(n_genes)]
+                    process_offspring(child)
+                population, errors = next_population, next_errors
+                epoch_best_error = min(errors)
+                stagnant_gens = 0
+                record_history()
+                continue
+
             next_population = [list(population[i]) for i in order[:elite_count]]
             next_errors = [errors[i] for i in order[:elite_count]]
 
-            while len(next_population) < pop_size:
-                parent_a = population[_tournament_select(errors, tournament_size, rng)]
-                parent_b = population[_tournament_select(errors, tournament_size, rng)]
-                if rng.random() < crossover_rate:
-                    child = _two_point_crossover(parent_a, parent_b, rng)
-                else:
-                    child = list(parent_a)
-                _mutate(child, mutation_rate, rng)
+            boosting = mutation_rate > 0.0 and stagnant_gens >= STAGNATION_BOOST_AFTER
+            boosted_rate = min(0.25, mutation_rate * 2.5) if boosting else mutation_rate
 
-                if repair_fn is not None and rng.random() < repair_rate:
-                    score(child, track=False)
-                    child = _checked_repair(repair_fn(puzzle, child, rng), n_genes)
-                next_population.append(child)
-                next_errors.append(score(child))
+            while len(next_population) < pop_size:
+                idx_a, idx_b = _select_parent_pair(errors, tournament_size, rng)
+                parent_a = population[idx_a]
+                parent_b = population[idx_b]
+
+                if rng.random() < crossover_rate:
+                    child_a = _two_point_crossover(parent_a, parent_b, rng)
+                else:
+                    child_a = list(parent_a)
+                _mutate(child_a, mutation_rate, rng)
+                process_offspring(child_a)
+
+                if len(next_population) < pop_size:
+                    if rng.random() < crossover_rate:
+                        child_b = _two_point_crossover(parent_b, parent_a, rng)
+                    else:
+                        child_b = list(parent_b)
+                    _mutate(child_b, boosted_rate, rng)
+                    process_offspring(child_b)
 
             population, errors = next_population, next_errors
             record_history()
+
+            cur_epoch_best = min(errors)
+            if cur_epoch_best < epoch_best_error:
+                epoch_best_error = cur_epoch_best
+                stagnant_gens = 0
+            else:
+                stagnant_gens += 1
     except _StopSearch as stop:
         status = stop.status
         if config.record_history and len(history) < generations + 1:
             record_history()
 
-    assert best_genes is not None and best_breakdown is not None and best_key is not None
+    if best_genes is None or best_breakdown is None or best_key is None:
+        raise RuntimeError("GA terminated without evaluating any individual.")
     if status == SOLVED:
         message = (
             f"Solved in generation {generations} after {evaluations} evaluations."
