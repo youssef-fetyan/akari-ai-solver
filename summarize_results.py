@@ -21,25 +21,31 @@ Usage (run from the project root):
 Notes on reading the table:
     * "Success" counts runs with the right verdict: SOLVED (validated) when the
       puzzle is expected to be solvable, PROVEN_UNSOLVABLE when it is expected
-      to be unsolvable. Puzzles with different "expected" values are summarised
-      in separate rows, so unsolvable edge cases do not drag down a size.
-    * "Mean time" includes runs that stopped at the time limit, so a GA that
-      mostly times out shows a mean close to the limit. Read it together with
-      "Success" and "Mean time, solved".
+      to be unsolvable, and undefined ("-" / empty in CSV) when expected is
+      "unknown". Puzzles with different "expected" values are summarised in
+      separate rows, so unsolvable edge cases do not drag down a size.
+    * "Errors" counts SOLVER_ERROR rows; errored runs are excluded from timing,
+      effort, and unsolved-error aggregates so crashes do not distort metrics.
+    * "Mean time" includes completed runs that stopped at the time limit, so a
+      GA that mostly times out shows a mean close to the limit. Read it
+      together with "Success" and "Mean time, solved".
     * "Mean final error (unsolved)" is the weighted error of the best
-      placement in runs that did not reach SOLVED (GA/MA only).
+      placement in completed runs that did not reach SOLVED (GA/MA only).
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import math
 import statistics
 from collections import defaultdict
 from pathlib import Path
+from typing import Optional, Sequence
 
 DEFAULT_CSV = Path("results") / "benchmark_results.csv"
 DEFAULT_OUT_DIR = Path("results")
 ALGORITHM_ORDER = ("Backtracking", "GA", "MA")
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
 
 COLUMNS = [
     ("size", "Size"),
@@ -49,6 +55,7 @@ COLUMNS = [
     ("solved", "Solved"),
     ("proved", "Proved unsolvable"),
     ("timeout", "Timeout"),
+    ("errors", "Errors"),
     ("success", "Success"),
     ("mean_time", "Mean time (s)"),
     ("median_time", "Median time (s)"),
@@ -93,8 +100,18 @@ def _numbers(items: list[dict[str, str]], column: str) -> list[float]:
     return [float(row[column]) for row in items if row.get(column, "") != ""]
 
 
+def _sanitize_csv_cell(value: object) -> object:
+    if isinstance(value, str) and value:
+        stripped = value.lstrip(" \t\r\n")
+        if value[0] in _CSV_FORMULA_PREFIXES or (
+            stripped and stripped[0] in _CSV_FORMULA_PREFIXES
+        ):
+            return "'" + value
+    return value
+
+
 def summarize(rows: list[dict[str, str]]) -> list[dict]:
-    """One summary row per (size, algorithm), in a readable order."""
+    """One summary row per (size, expected, algorithm), in a readable order."""
     groups: dict[tuple[str, str, str], list[dict[str, str]]] = defaultdict(list)
     for row in rows:
         expected = row.get("expected status", "") or "unknown"
@@ -106,12 +123,20 @@ def summarize(rows: list[dict[str, str]]) -> list[dict]:
         key=lambda key: (_size_key(key[0]), key[1], _algorithm_key(key[2])),
     ):
         items = groups[(size, expected, algorithm)]
+        error_rows = [r for r in items if r["status"] == "SOLVER_ERROR"]
+        completed = [r for r in items if r["status"] != "SOLVER_ERROR"]
         solved = [
-            r for r in items if r["status"] == "SOLVED" and r["validated"] == "True"
+            r for r in completed
+            if r["status"] == "SOLVED" and r["validated"] == "True"
         ]
-        proved = [r for r in items if r["status"] == "PROVEN_UNSOLVABLE"]
-        correct = proved if expected == "unsolvable" else solved
-        unsolved = [r for r in items if r not in solved]
+        proved = [r for r in completed if r["status"] == "PROVEN_UNSOLVABLE"]
+        if expected == "solvable":
+            success: Optional[float] = len(solved) / len(items)
+        elif expected == "unsolvable":
+            success = len(proved) / len(items)
+        else:
+            success = None
+        unsolved = [r for r in completed if r not in solved]
         is_bt = algorithm == "Backtracking"
         summary.append({
             "size": size,
@@ -120,14 +145,15 @@ def summarize(rows: list[dict[str, str]]) -> list[dict]:
             "runs": len(items),
             "solved": len(solved),
             "proved": len(proved),
-            "timeout": sum(r["status"] == "TIMEOUT" for r in items),
-            "success": len(correct) / len(items),
-            "mean_time": _mean(_numbers(items, "elapsed seconds")),
-            "median_time": _median(_numbers(items, "elapsed seconds")),
+            "timeout": sum(r["status"] == "TIMEOUT" for r in completed),
+            "errors": len(error_rows),
+            "success": success,
+            "mean_time": _mean(_numbers(completed, "elapsed seconds")),
+            "median_time": _median(_numbers(completed, "elapsed seconds")),
             "mean_time_solved": _mean(_numbers(solved, "elapsed seconds")),
-            "median_evals": None if is_bt else _median(_numbers(items, "evaluations")),
-            "median_gens": None if is_bt else _median(_numbers(items, "generations")),
-            "median_nodes": _median(_numbers(items, "nodes")) if is_bt else None,
+            "median_evals": None if is_bt else _median(_numbers(completed, "evaluations")),
+            "median_gens": None if is_bt else _median(_numbers(completed, "generations")),
+            "median_nodes": _median(_numbers(completed, "nodes")) if is_bt else None,
             "mean_error_unsolved": _mean(_numbers(unsolved, "weighted error")),
         })
     return summary
@@ -147,11 +173,27 @@ def _as_text_rows(summary: list[dict]) -> list[list[str]]:
     return [[_text(key, row[key]) for key, _title in COLUMNS] for row in summary]
 
 
+def _as_csv_rows(summary: list[dict]) -> list[list[object]]:
+    csv_rows: list[list[object]] = []
+    for row in summary:
+        csv_row: list[object] = []
+        for key, _title in COLUMNS:
+            value = row[key]
+            if value is None:
+                csv_row.append("")
+            elif isinstance(value, str):
+                csv_row.append(_sanitize_csv_cell(value))
+            else:
+                csv_row.append(value)
+        csv_rows.append(csv_row)
+    return csv_rows
+
+
 def print_table(summary: list[dict]) -> None:
     header = [title for _key, title in COLUMNS]
     body = _as_text_rows(summary)
     widths = [
-        max(len(header[i]), *(len(line[i]) for line in body))
+        max([len(header[i]), *(len(line[i]) for line in body)])
         for i in range(len(header))
     ]
 
@@ -167,19 +209,20 @@ def print_table(summary: list[dict]) -> None:
 def write_summary_files(summary: list[dict], out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     header = [title for _key, title in COLUMNS]
-    body = _as_text_rows(summary)
+    csv_body = _as_csv_rows(summary)
+    md_body = _as_text_rows(summary)
 
     csv_path = out_dir / "summary.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(header)
-        writer.writerows(body)
+        writer.writerows(csv_body)
 
     md_path = out_dir / "summary.md"
     lines = [
         "| " + " | ".join(header) + " |",
         "|" + "|".join("---" for _ in header) + "|",
-        *("| " + " | ".join(line) + " |" for line in body),
+        *("| " + " | ".join(line) + " |" for line in md_body),
     ]
     md_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return csv_path, md_path
@@ -250,12 +293,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
-    args = build_parser().parse_args()
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
 
     if args.overlay is not None:
-        if args.time_limit <= 0:
-            raise SystemExit("--time-limit must be greater than zero")
+        if not math.isfinite(args.time_limit) or args.time_limit <= 0:
+            raise SystemExit("--time-limit must be a finite number greater than zero")
         path = plot_overlay(args.overlay, args.seed, args.time_limit, args.out_dir)
         print(f"Chart saved to: {path}")
         return 0

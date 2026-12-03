@@ -39,7 +39,7 @@ from typing import Callable, Iterable, Optional
 
 from puzzle_engine import Puzzle, PuzzleFormatError, evaluate, load_puzzle
 from solver_types import (
-    NOT_FOUND, SOLVED, SolverConfig, SolverResult,
+    NOT_FOUND, PROVEN_UNSOLVABLE, SOLVED, SolverConfig, SolverResult,
 )
 from validator import validate_solution
 
@@ -203,17 +203,38 @@ def run_one(
         result.status = NOT_FOUND
         detail = "Solver returned SOLVED, but independent validation failed."
         result.message = " ".join(filter(None, [result.message, detail]))
+    elif result.status == PROVEN_UNSOLVABLE and algorithm_name != "Backtracking":
+        result.status = NOT_FOUND
+        detail = (
+            f"Solver {algorithm_name!r} returned PROVEN_UNSOLVABLE, "
+            "but only 'Backtracking' may return PROVEN_UNSOLVABLE."
+        )
+        result.message = " ".join(filter(None, [result.message, detail]))
 
     return result
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def _sanitize_csv_cell(value: object) -> object:
+    """Neutralize leading spreadsheet formula characters in string CSV cells."""
+    if isinstance(value, str) and value:
+        stripped = value.lstrip(" \t\r\n")
+        if value[0] in _CSV_FORMULA_PREFIXES or (
+            stripped and stripped[0] in _CSV_FORMULA_PREFIXES
+        ):
+            return "'" + value
+    return value
+
+
 def _result_row(puzzle: Puzzle, result: SolverResult) -> dict:
     return {
-        "puzzle": puzzle.name,
+        "puzzle": _sanitize_csv_cell(puzzle.name),
         "size": f"{puzzle.rows}x{puzzle.cols}",
-        "difficulty": puzzle.difficulty,
-        "expected status": puzzle.expected,
-        "algorithm": result.algorithm,
+        "difficulty": _sanitize_csv_cell(puzzle.difficulty),
+        "expected status": _sanitize_csv_cell(puzzle.expected),
+        "algorithm": _sanitize_csv_cell(result.algorithm),
         "seed": result.seed,
         "status": result.status,
         "validated": result.validated,
@@ -239,6 +260,7 @@ def run_benchmark(
     output_path: str | Path = DEFAULT_OUTPUT_PATH,
     progress: Optional[Callable[[str], None]] = None,
     history_folder: Optional[str | Path] = None,
+    exclude_subdirs: Optional[Iterable[str]] = None,
 ) -> Path:
     """Run selected algorithms over every .txt puzzle found recursively.
 
@@ -301,7 +323,11 @@ def run_benchmark(
     else:
         effective_base_seed = 0
 
-    puzzle_paths = sorted(folder.rglob("*.txt"))
+    excluded = set(exclude_subdirs) if exclude_subdirs is not None else set()
+    puzzle_paths = sorted(
+        path for path in folder.rglob("*.txt")
+        if not excluded.intersection(path.relative_to(folder).parts[:-1])
+    )
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -315,6 +341,7 @@ def run_benchmark(
     total = len(puzzle_paths) * len(selected) * runs
     done = 0
     plots_enabled = history_folder is not None
+    used_plot_stems: set[str] = set()
 
     with output.open("w", newline="", encoding="utf-8") as csv_file:
         writer = csv.DictWriter(csv_file, fieldnames=CSV_COLUMNS)
@@ -352,11 +379,11 @@ def run_benchmark(
                         )
                         crash_row = {col: "" for col in CSV_COLUMNS}
                         crash_row.update({
-                            "puzzle": puzzle.name,
+                            "puzzle": _sanitize_csv_cell(puzzle.name),
                             "size": f"{puzzle.rows}x{puzzle.cols}",
-                            "difficulty": puzzle.difficulty,
-                            "expected status": puzzle.expected,
-                            "algorithm": algorithm_name,
+                            "difficulty": _sanitize_csv_cell(puzzle.difficulty),
+                            "expected status": _sanitize_csv_cell(puzzle.expected),
+                            "algorithm": _sanitize_csv_cell(algorithm_name),
                             "seed": run_seed,
                             "status": "SOLVER_ERROR",
                             "validated": False,
@@ -383,7 +410,7 @@ def run_benchmark(
                         )
                     if plots_enabled and result.history:
                         plots_enabled = _save_history_plot(
-                            puzzle, result, run_seed, history_folder
+                            puzzle, result, run_seed, history_folder, used_plot_stems
                         )
 
     return output
@@ -394,6 +421,7 @@ def _save_history_plot(
     result: SolverResult,
     seed: int,
     folder: str | Path,
+    used_stems: Optional[set[str]] = None,
 ) -> bool:
     """Save one convergence PNG (file name includes the seed).
 
@@ -424,7 +452,14 @@ def _save_history_plot(
         char if char.isalnum() or char in "-_" else "_"
         for char in f"{puzzle.name}_{result.algorithm}_seed{seed}"
     )
-    figure.savefig(destination / f"{safe_name}.png", dpi=120)
+    stem = safe_name
+    if used_stems is not None:
+        suffix = 2
+        while stem in used_stems:
+            stem = f"{safe_name}_{suffix}"
+            suffix += 1
+        used_stems.add(stem)
+    figure.savefig(destination / f"{stem}.png", dpi=120)
     return True
 
 
@@ -438,7 +473,7 @@ def plot_convergence(
     ImportError if plotting was requested without matplotlib installed.
     """
     try:
-        import matplotlib.pyplot as plt
+        from matplotlib.figure import Figure
     except ImportError as exc:
         raise ImportError(
             "Convergence plots require matplotlib. Install it with "
@@ -453,7 +488,8 @@ def plot_convergence(
     for index, result in enumerate(results, start=1):
         if not result.history:
             continue
-        figure, axis = plt.subplots()
+        figure = Figure()
+        axis = figure.subplots()
         axis.plot(range(1, len(result.history) + 1), result.history)
         axis.set_title(f"{result.algorithm} - {result.puzzle}")
         axis.set_xlabel("Generation")

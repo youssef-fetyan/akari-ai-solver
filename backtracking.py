@@ -252,9 +252,10 @@ class _BacktrackingSolver:
         for ni in self._adj_numbered[cell_idx]:
             self._numbered_avail[ni] -= 1
             self._numbered_placed[ni] += 1
-            self._shortfall -= 1
             placed = self._numbered_placed[ni]
             required = self._numbered_required[ni]
+            if placed <= required:
+                self._shortfall -= 1
             if placed > required:
                 ok = False
             elif placed == required and self._numbered_avail[ni] > 0:
@@ -291,7 +292,8 @@ class _BacktrackingSolver:
                 for ni in self._adj_numbered[cell_idx]:
                     self._numbered_avail[ni] += 1
                     self._numbered_placed[ni] -= 1
-                    self._shortfall += 1
+                    if self._numbered_placed[ni] < self._numbered_required[ni]:
+                        self._shortfall += 1
 
     def _propagate(self) -> bool:
         """Apply logically forced deductions until fixpoint or contradiction.
@@ -378,6 +380,12 @@ class _BacktrackingSolver:
                     best_num_key = key
                     best_ni = ni
 
+            if best_ni < 0:
+                raise RuntimeError(
+                    "Backtracking invariant violation: shortfall > 0 "
+                    "with no unsatisfied numbered cell."
+                )
+
             best_cell = -1
             best_cand_key: Optional[tuple[int, int, int]] = None
             for wi in self._numbered_adj[best_ni]:
@@ -393,6 +401,11 @@ class _BacktrackingSolver:
                 if best_cand_key is None or cand_key > best_cand_key:
                     best_cand_key = cand_key
                     best_cell = wi
+            if best_cell < 0:
+                raise RuntimeError(
+                    "Backtracking invariant violation: unsatisfied numbered "
+                    "cell has no undecided adjacent candidate."
+                )
             return best_cell
 
         best_unlit = -1
@@ -405,6 +418,12 @@ class _BacktrackingSolver:
                 best_unlit_key = unlit_key
                 best_unlit = wi
 
+        if best_unlit < 0:
+            raise RuntimeError(
+                "Backtracking invariant violation: no unlit white cell found "
+                "while selecting a branch cell."
+            )
+
         best_cell = -1
         best_illum_key: Optional[tuple[int, int]] = None
         for cand in self._vis_eligible[best_unlit]:
@@ -414,29 +433,58 @@ class _BacktrackingSolver:
             if best_illum_key is None or illum_key > best_illum_key:
                 best_illum_key = illum_key
                 best_cell = cand
+        if best_cell < 0:
+            raise RuntimeError(
+                "Backtracking invariant violation: unlit cell has no "
+                "undecided candidate illuminator."
+            )
         return best_cell
 
     def _search(self) -> Optional[ErrorBreakdown]:
-        """Recursive complete DFS over the remaining undecided cells."""
+        """Iterative complete DFS over the remaining undecided cells.
+
+        Uses an explicit stack instead of Python recursion so large boards
+        cannot trigger ``RecursionError``, while preserving the exact node
+        order, backtrack counts, and undo semantics of recursive DFS.
+        """
         if self._is_solved_state():
             breakdown = self._evaluate_counted(self._placement)
             if breakdown.total_error == 0:
                 return breakdown
             return None
 
-        branch_cell = self._select_branch_cell()
+        # Stack frames: [branch_cell, stage, trail_mark]
+        #   stage 0 -> try place_bulb=True
+        #   stage 1 -> undo True branch (+1 backtrack), then try place_bulb=False
+        #   stage 2 -> undo False branch (+1 backtrack), then pop frame
+        stack: list[list[int]] = [[self._select_branch_cell(), 0, -1]]
 
-        for place_bulb in (True, False):
+        while stack:
+            frame = stack[-1]
+            branch_cell = frame[0]
+            stage = frame[1]
+
+            if stage > 0:
+                self._undo(frame[2])
+                self.backtracks += 1
+                if stage == 2:
+                    stack.pop()
+                    continue
+
+            place_bulb = stage == 0
+            frame[1] = stage + 1
+
             self._consume_node()
             mark = len(self._trail)
+            frame[2] = mark
             if self._apply_and_propagate(branch_cell, place_bulb):
                 self._record_best()
-                solved = self._search()
-                if solved is not None:
-                    return solved
-
-            self._undo(mark)
-            self.backtracks += 1
+                if self._is_solved_state():
+                    breakdown = self._evaluate_counted(self._placement)
+                    if breakdown.total_error == 0:
+                        return breakdown
+                else:
+                    stack.append([self._select_branch_cell(), 0, -1])
 
         return None
 

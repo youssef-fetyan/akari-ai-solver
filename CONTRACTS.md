@@ -8,7 +8,7 @@ This file is the frozen reference for shared types, function names, inputs, outp
 Changes from the approved v2 plan:
 
 1. `puzzle_engine.py` gains `illuminated_cells` (C3). `visible_cells` is now explicitly documented as including the queried cell itself.
-2. `main.py` is added as the single entry point (C10). The project now has 12 Python files in total (9 source files plus 3 test files).
+2. `main.py` is added as the single entry point (C10). Core modules comprise 9 source files, plus 3 experiment/dataset scripts (`make_benchmark_puzzles.py`, `summarize_results.py`, `run_experiments.py`) and the `tests/` suite.
 3. `ALGORITHMS` and `run_one` stay in `benchmark.py` (C8). There is no `algorithms.py`.
 4. Minor additions: `interface.py` exposes `launch_gui` (C9), and the puzzle grid is written with no spaces between characters (C2).
 
@@ -239,7 +239,7 @@ Rules every solver follows:
 ## C9. GUI contract (`interface.py`, Salah)
 
 - **Entry point:** `launch_gui()` takes no arguments and is what `main.py` calls.
-- **Hardcoded inputs:** algorithm dropdown, time limit, seed, GA/MA fields, repair rate, and the three weights.
+- **Controls:** algorithm dropdown, time limit, seed, GA/MA fields, repair rate, and the three weights, plus difficulty level generators (`Easy 7x7`, `Medium 10x10`, `Hard 14x14`), `Blank grid...`, and `Compare all` (comparison table + Canvas convergence chart).
 - **Puzzle input:** open a file, or click cells to cycle through the cell types and save as `.txt`.
 - **Threading:** clicking Run starts one `threading.Thread` (**daemon**, so closing the window never hangs) that calls `run_one` and stores the result in **one shared holder**. Only the UI thread touches widgets: it polls the holder with a short repeating timer and redraws when a result appears.
 - **The GUI never imports a solver file directly.** It uses `ALGORITHMS` and `run_one`.
@@ -252,8 +252,8 @@ Rules every solver follows:
 | `main` | command-line arguments | exit code |
 
 - `python main.py` launches the GUI (imports `interface` lazily, then calls `launch_gui`).
-- `python main.py --benchmark` runs the batch runner (imports `benchmark` lazily, then calls `run_benchmark`).
-- Benchmark flags: `--puzzles`, `--algorithms`, `--runs`, `--seed`, `--time-limit`, `--out`, `--record-history`, `--population-size`, `--crossover-rate`, `--mutation-rate`, `--max-generations`, `--repair-rate`, `--max-nodes`, `--weights`.
+- `python main.py --benchmark` runs the batch runner (imports `benchmark` lazily, then calls `run_benchmark`, excluding `edge_cases` and `custom` when `--puzzles` is omitted).
+- Benchmark flags: `--puzzles`, `--exclude`, `--algorithms`, `--runs`, `--seed`, `--time-limit`, `--out`, `--record-history`, `--population-size`, `--crossover-rate`, `--mutation-rate`, `--max-generations`, `--repair-rate`, `--max-nodes`, `--weights`.
 - Lazy imports keep benchmarks usable on a machine without Tkinter.
 
 ---

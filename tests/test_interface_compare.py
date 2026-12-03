@@ -163,6 +163,17 @@ def test_run_comparison_uses_the_same_seed_and_leaves_config_alone(comparison):
     assert config.record_history is False
 
 
+def test_run_comparison_with_none_seed_assigns_one_shared_seed():
+    puzzle = load_puzzle(SAMPLE)
+    config = SolverConfig(time_limit=1, seed=None)
+    runs, errors = run_comparison(puzzle, config)
+    assert errors == {}
+    seeds = {result.seed for _name, result in runs}
+    assert len(seeds) == 1
+    assert next(iter(seeds)) is not None
+    assert config.seed is None
+
+
 def test_run_comparison_records_history_for_ga_and_ma(comparison):
     _config, (runs, _errors) = comparison
     by_name = dict(runs)

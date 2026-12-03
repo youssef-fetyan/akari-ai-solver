@@ -42,13 +42,27 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
+import os
 import statistics
+import tempfile
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 DEFAULT_PUZZLES = Path("puzzles") / "10x10"
 DEFAULT_OUT_DIR = Path("results") / "experiments"
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def _sanitize_csv_cell(value: object) -> object:
+    if isinstance(value, str) and value:
+        stripped = value.lstrip(" \t\r\n")
+        if value[0] in _CSV_FORMULA_PREFIXES or (
+            stripped and stripped[0] in _CSV_FORMULA_PREFIXES
+        ):
+            return "'" + value
+    return value
 
 EXPERIMENTS: dict[str, tuple[str, str, list[tuple[str, dict]]]] = {
     "population": ("GA", "GA population size", [
@@ -96,7 +110,7 @@ def load_puzzles(folder: Path, limit: Optional[int]) -> list:
 
     if not folder.is_dir():
         raise SystemExit(f"Puzzle folder not found: {folder}")
-    paths = sorted(folder.glob("*.txt"))
+    paths = sorted(folder.rglob("*.txt"))
     if not paths:
         raise SystemExit(f"No .txt puzzles in {folder}")
     if limit is not None:
@@ -157,6 +171,15 @@ def run_setting(puzzles, algorithm: str, overrides: dict, runs: int,
 
 
 def summarise(rows: list[dict]) -> dict:
+    if not rows:
+        return {
+            "runs": 0,
+            "solved": 0,
+            "success": None,
+            "median_evals": None,
+            "mean_time": None,
+            "mean_violations": None,
+        }
     solved = [r for r in rows if r["solved"]]
     unsolved = [r for r in rows if not r["solved"] and r["violations"] != ""]
     evals = [r["evaluations"] for r in solved if r["evaluations"] != ""]
@@ -180,7 +203,7 @@ def _cells(label: str, stats: dict) -> list[str]:
         label,
         str(stats["runs"]),
         str(stats["solved"]),
-        f"{100 * stats['success']:.0f}%",
+        "-" if stats["success"] is None else f"{100 * stats['success']:.0f}%",
         number(stats["median_evals"], ".3g"),
         number(stats["mean_time"], ".3g"),
         number(stats["mean_violations"], ".3g"),
@@ -189,7 +212,7 @@ def _cells(label: str, stats: dict) -> list[str]:
 
 def print_table(title: str, lines: list[list[str]]) -> None:
     widths = [
-        max(len(TABLE_COLUMNS[i]), *(len(line[i]) for line in lines))
+        max([len(TABLE_COLUMNS[i]), *(len(line[i]) for line in lines)])
         for i in range(len(TABLE_COLUMNS))
     ]
     print(f"\n{title}")
@@ -216,15 +239,41 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--time-limit", type=float, default=3.0,
                         help="Seconds per run (default 3).")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument(
+        "--merge", action="store_true",
+        help="Merge with existing raw_runs.csv in --out-dir and rebuild all available tables.",
+    )
     return parser
 
 
-def main() -> int:
-    args = build_parser().parse_args()
+def _load_existing_rows(raw_path: Path) -> list[dict]:
+    if not raw_path.is_file():
+        return []
+    with raw_path.open(newline="", encoding="utf-8") as handle:
+        loaded = []
+        for row in csv.DictReader(handle):
+            loaded.append({
+                "algorithm": row["algorithm"],
+                "setting": row["setting"],
+                "puzzle": row["puzzle"],
+                "seed": int(row["seed"]),
+                "status": row["status"],
+                "solved": row["solved"] == "True",
+                "seconds": float(row["seconds"]),
+                "evaluations": int(row["evaluations"]) if row["evaluations"] != "" else "",
+                "generations": int(row["generations"]) if row["generations"] != "" else "",
+                "violations": int(row["violations"]) if row["violations"] != "" else "",
+                "message": row.get("message", ""),
+            })
+        return loaded
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
     if args.runs < 1:
         raise SystemExit("--runs must be at least 1")
-    if args.time_limit <= 0:
-        raise SystemExit("--time-limit must be greater than zero")
+    if not math.isfinite(args.time_limit) or args.time_limit <= 0:
+        raise SystemExit("--time-limit must be a finite number greater than zero")
     if args.limit_puzzles is not None and args.limit_puzzles < 1:
         raise SystemExit("--limit-puzzles must be at least 1")
 
@@ -250,29 +299,79 @@ def main() -> int:
     raw_path = args.out_dir / "raw_runs.csv"
     raw_columns = ["algorithm", "setting", "puzzle", "seed", "status", "solved",
                    "seconds", "evaluations", "generations", "violations", "message"]
+    existing_rows: list[dict] = []
+    if args.merge:
+        existing_rows = [
+            row for row in _load_existing_rows(raw_path)
+            if (row["algorithm"], row["setting"]) not in unique
+        ]
     stats_by_key: dict[tuple, dict] = {}
     started = time.perf_counter()
 
-    with raw_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=raw_columns)
-        writer.writeheader()
-        for number, (key, (algorithm, overrides)) in enumerate(unique.items(), 1):
-            rows = run_setting(puzzles, algorithm, overrides, args.runs,
-                               args.seed, args.time_limit)
-            writer.writerows(rows)
-            handle.flush()
-            stats_by_key[key] = summarise(rows)
-            stats = stats_by_key[key]
-            print(
-                f"[{number}/{len(unique)}] {algorithm} {describe(overrides)}: "
-                f"{stats['solved']}/{stats['runs']} solved "
-                f"({time.perf_counter() - started:.0f} s elapsed)",
-                flush=True,
+    def _sanitize_row(row: dict) -> dict:
+        return {
+            col: (
+                _sanitize_csv_cell(row[col])
+                if col in ("algorithm", "setting", "puzzle", "message")
+                else row[col]
             )
+            for col in raw_columns
+        }
+
+    tmp_path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            newline="",
+            encoding="utf-8",
+            dir=args.out_dir,
+            prefix="raw_runs.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            writer = csv.DictWriter(handle, fieldnames=raw_columns)
+            writer.writeheader()
+            if existing_rows:
+                writer.writerows(_sanitize_row(r) for r in existing_rows)
+                handle.flush()
+            for number, (key, (algorithm, overrides)) in enumerate(unique.items(), 1):
+                rows = run_setting(puzzles, algorithm, overrides, args.runs,
+                                   args.seed, args.time_limit)
+                writer.writerows(_sanitize_row(r) for r in rows)
+                handle.flush()
+                stats_by_key[key] = summarise(rows)
+                stats = stats_by_key[key]
+                print(
+                    f"[{number}/{len(unique)}] {algorithm} {describe(overrides)}: "
+                    f"{stats['solved']}/{stats['runs']} solved "
+                    f"({time.perf_counter() - started:.0f} s elapsed)",
+                    flush=True,
+                )
+        os.replace(tmp_path, raw_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink()
+
+    grouped_existing: dict[tuple, list[dict]] = {}
+    for row in existing_rows:
+        grouped_existing.setdefault((row["algorithm"], row["setting"]), []).append(row)
+    for key, rows in grouped_existing.items():
+        stats_by_key.setdefault(key, summarise(rows))
+
+    table_names = (
+        [
+            name for name, (alg, _t, settings) in EXPERIMENTS.items()
+            if all((alg, describe(ov)) in stats_by_key for _lbl, ov in settings)
+        ]
+        if args.merge
+        else chosen
+    )
 
     summary_rows = []
     markdown = []
-    for name in chosen:
+    for name in table_names:
         algorithm, title, settings = EXPERIMENTS[name]
         lines = []
         for label, overrides in settings:
@@ -289,12 +388,31 @@ def main() -> int:
     with (args.out_dir / "summary.csv").open("w", newline="", encoding="utf-8") as handle:
         csv_writer = csv.writer(handle)
         csv_writer.writerow(["Experiment", "Algorithm", *TABLE_COLUMNS])
-        csv_writer.writerows(summary_rows)
-    note = (
-        f"Puzzles: {args.puzzles} ({len(puzzles)} used), {args.runs} runs each "
-        f"(seeds {args.seed}..{args.seed + args.runs - 1}), time limit "
-        f"{args.time_limit:g} s per run.\n"
-    )
+        csv_writer.writerows(
+            [
+                _sanitize_csv_cell(row[0]),
+                _sanitize_csv_cell(row[1]),
+                _sanitize_csv_cell(row[2]),
+                *row[3:],
+            ]
+            for row in summary_rows
+        )
+    if args.merge and existing_rows:
+        note = (
+            f"Merged summary (--merge): {len(unique)} newly run setting(s) "
+            f"({', '.join(chosen)}; puzzles: {args.puzzles} ({len(puzzles)} used), "
+            f"{args.runs} runs each, seeds {args.seed}..{args.seed + args.runs - 1}, "
+            f"time limit {args.time_limit:g} s) combined with "
+            f"{len(grouped_existing)} preserved setting(s) ({len(existing_rows)} "
+            f"rows) from {raw_path.name} (mixed settings: prior runs may have used "
+            f"different puzzles, seeds, run counts, or time limits).\n"
+        )
+    else:
+        note = (
+            f"Puzzles: {args.puzzles} ({len(puzzles)} used), {args.runs} runs each "
+            f"(seeds {args.seed}..{args.seed + args.runs - 1}), time limit "
+            f"{args.time_limit:g} s per run.\n"
+        )
     (args.out_dir / "summary.md").write_text(
         note + "\n" + "\n".join(markdown) + "\n", encoding="utf-8", newline="\n"
     )

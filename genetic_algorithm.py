@@ -48,8 +48,18 @@ import random
 import time
 from typing import Callable, Optional, Sequence
 
-from puzzle_engine import ErrorBreakdown, Puzzle, evaluate, genes_to_placement
+import puzzle_engine as _puzzle_engine
+from puzzle_engine import (
+    ErrorBreakdown,
+    Puzzle,
+    _make_gene_evaluator,
+    evaluate,
+    genes_to_placement,
+)
 from solver_types import NOT_FOUND, SOLVED, TIMEOUT, SolverConfig, SolverResult
+
+_ENGINE_EVALUATE = evaluate
+_ENGINE_GENES_TO_PLACEMENT = genes_to_placement
 
 DEFAULT_POPULATION_SIZE = 100
 DEFAULT_CROSSOVER_RATE = 0.8
@@ -177,16 +187,19 @@ def _mutate(genes: list[int], rate: float, rng: random.Random) -> None:
 
 
 def _checked_repair(repaired: Sequence[int], n_genes: int) -> list[int]:
-    """Copy a repair_fn result into a fresh list, checking its length.
-
-    Gene values are validated later by ``genes_to_placement`` (integer 0/1).
-    """
+    """Copy a repair_fn result into a fresh list, checking length and 0/1 ints."""
     if len(repaired) != n_genes:
         raise ValueError(
             f"repair_fn returned a gene vector of length {len(repaired)}; "
             f"expected {n_genes} (one gene per eligible cell)."
         )
-    return list(repaired)
+    result = list(repaired)
+    for i, g in enumerate(result):
+        if type(g) is not int or (g != 0 and g != 1):
+            raise ValueError(
+                f"Invalid gene value {g!r} at index {i}: expected 0 or 1."
+            )
+    return result
 
 
 def _deadline_checker(time_limit: float) -> Callable[[], bool]:
@@ -272,32 +285,55 @@ def run_ga(
     elite_count = min(ELITE_COUNT, pop_size - 1)
     tournament_size = min(TOURNAMENT_SIZE, pop_size)
 
+    use_fast_eval = (
+        evaluate is _ENGINE_EVALUATE
+        and _puzzle_engine.evaluate is _ENGINE_EVALUATE
+        and genes_to_placement is _ENGINE_GENES_TO_PLACEMENT
+    )
+    fast_eval = _make_gene_evaluator(puzzle) if use_fast_eval else None
+    w0, w1, w2 = weights
+
     evaluations = 0
     generations = 0
     history: list[float] = []
 
     best_genes: Optional[list[int]] = None
     best_breakdown: Optional[ErrorBreakdown] = None
+    best_counts: Optional[tuple[int, int, int]] = None
     best_key: Optional[tuple[float, int]] = None
 
     def score(genes: list[int], track: bool = True) -> float:
-        """Evaluate ``genes`` (one counted evaluate() call).
+        """Evaluate ``genes`` (one counted evaluation).
 
         Updates the best-so-far unless ``track`` is False (a pre-repair
         offspring that is about to be replaced); a valid solution is always
         tracked. Raises _StopSearch on a valid solution or when time is up.
         """
-        nonlocal evaluations, best_genes, best_breakdown, best_key
-        breakdown = evaluate(puzzle, genes_to_placement(puzzle, genes))
-        evaluations += 1
-        werr = weighted_error(breakdown, weights)
-        solved = breakdown.total_error == 0
-        if track or solved:
-            key = (werr, breakdown.total_error)
-            if best_key is None or key < best_key:
-                best_key = key
-                best_genes = list(genes)
-                best_breakdown = breakdown
+        nonlocal evaluations, best_genes, best_breakdown, best_counts, best_key
+        if fast_eval is not None:
+            unlit, conflicts, deviation = fast_eval(genes)
+            evaluations += 1
+            werr = float(w0 * unlit + w1 * conflicts + w2 * deviation)
+            total_err = unlit + conflicts + deviation
+            solved = total_err == 0
+            if track or solved:
+                key = (werr, total_err)
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best_genes = list(genes)
+                    best_counts = (unlit, conflicts, deviation)
+        else:
+            breakdown = evaluate(puzzle, genes_to_placement(puzzle, genes))
+            evaluations += 1
+            werr = weighted_error(breakdown, weights)
+            total_err = breakdown.total_error
+            solved = total_err == 0
+            if track or solved:
+                key = (werr, total_err)
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best_genes = list(genes)
+                    best_breakdown = breakdown
         if solved:
             raise _StopSearch(SOLVED)
         if time.perf_counter() >= deadline:
@@ -399,8 +435,19 @@ def run_ga(
         if config.record_history and len(history) < generations + 1:
             record_history()
 
-    if best_genes is None or best_breakdown is None or best_key is None:
+    if best_genes is None or best_key is None:
         raise RuntimeError("GA terminated without evaluating any individual.")
+    best_placement = genes_to_placement(puzzle, best_genes)
+    if best_breakdown is None:
+        best_breakdown = evaluate(puzzle, best_placement)
+        if best_counts is not None and (
+            best_breakdown.unlit,
+            best_breakdown.conflicts,
+            best_breakdown.deviation,
+        ) != best_counts:
+            raise RuntimeError(
+                "Fast gene evaluator disagreed with puzzle_engine.evaluate()."
+            )
     if status == SOLVED:
         message = (
             f"Solved in generation {generations} after {evaluations} evaluations."
@@ -421,7 +468,7 @@ def run_ga(
         puzzle=puzzle.name,
         seed=config.seed,
         status=status,
-        placement=genes_to_placement(puzzle, best_genes),
+        placement=best_placement,
         unlit=best_breakdown.unlit,
         conflicts=best_breakdown.conflicts,
         deviation=best_breakdown.deviation,

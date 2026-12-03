@@ -24,6 +24,7 @@ without creating circular imports. Coordinates in placements are (row, col).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Optional
 
 SOLVED = "SOLVED"
@@ -59,27 +60,54 @@ class SolverConfig:
     max_nodes: Optional[int] = None
 
     def __post_init__(self) -> None:
-        if not (self.time_limit > 0):
-            raise ValueError("time_limit must be greater than zero")
-        if self.population_size is not None and self.population_size < 1:
-            raise ValueError("population_size must be at least 1")
-        if self.max_generations is not None and self.max_generations < 1:
-            raise ValueError("max_generations must be at least 1")
-        if self.max_nodes is not None and self.max_nodes < 1:
-            raise ValueError("max_nodes must be at least 1")
+        if (
+            isinstance(self.time_limit, bool)
+            or not isinstance(self.time_limit, (int, float))
+            or not math.isfinite(self.time_limit)
+            or not (self.time_limit > 0)
+        ):
+            raise ValueError("time_limit must be a finite number greater than zero")
+        if self.seed is not None and (
+            isinstance(self.seed, bool) or not isinstance(self.seed, int)
+        ):
+            raise ValueError(f"seed must be an integer or None, got {self.seed!r}")
+        for _name, _val in (
+            ("population_size", self.population_size),
+            ("max_generations", self.max_generations),
+            ("max_nodes", self.max_nodes),
+        ):
+            if _val is not None:
+                if isinstance(_val, bool) or not isinstance(_val, int):
+                    raise ValueError(f"{_name} must be an integer, got {_val!r}")
+                if _val < 1:
+                    raise ValueError(f"{_name} must be at least 1")
         if len(self.weights) != 3:
             raise ValueError("weights must contain exactly three values")
-        if any(not (w >= 0) for w in self.weights):
-            raise ValueError("weights must all be non-negative")
+        for w in self.weights:
+            if (
+                isinstance(w, bool)
+                or not isinstance(w, (int, float))
+                or not math.isfinite(w)
+                or not (w >= 0)
+            ):
+                raise ValueError(
+                    f"weights must all be finite non-negative numbers, got {w!r}"
+                )
         for _name, _val in (
             ("crossover_rate", self.crossover_rate),
             ("mutation_rate", self.mutation_rate),
             ("repair_rate", self.repair_rate),
         ):
-            if _val is not None and not (0.0 <= _val <= 1.0):
-                raise ValueError(
-                    f"{_name} must be in [0.0, 1.0], got {_val!r}"
-                )
+            if _val is not None:
+                if (
+                    isinstance(_val, bool)
+                    or not isinstance(_val, (int, float))
+                    or not math.isfinite(_val)
+                    or not (0.0 <= _val <= 1.0)
+                ):
+                    raise ValueError(
+                        f"{_name} must be a finite number in [0.0, 1.0], got {_val!r}"
+                    )
 
 
 @dataclass

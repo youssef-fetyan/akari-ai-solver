@@ -286,11 +286,14 @@ def run_comparison(
     """Run every available algorithm on ``puzzle`` with the same config/seed.
 
     History is switched on (on a copy; ``config`` is not modified) so the
-    convergence chart has data. Returns ``(runs, errors)``: ``runs`` is a list
-    of ``(algorithm name, SolverResult)`` in ``ALGORITHMS`` order; ``errors``
-    maps the name of an algorithm that could not run to a readable reason.
+    convergence chart has data. If ``config.seed`` is None, one shared random
+    seed is drawn so GA and MA still compare on the same seed. Returns
+    ``(runs, errors)``: ``runs`` is a list of ``(algorithm name, SolverResult)``
+    in ``ALGORITHMS`` order; ``errors`` maps the name of an algorithm that
+    could not run to a readable reason.
     """
-    run_config = replace(config, record_history=True)
+    shared_seed = config.seed if config.seed is not None else random.randrange(0, 2**31)
+    run_config = replace(config, seed=shared_seed, record_history=True)
     runs: list[ComparisonRun] = []
     errors: dict[str, str] = {}
     for name in ALGORITHMS:

@@ -10,7 +10,7 @@ Test areas:
       independent validator (validated never comes from the solver's claim)
     - A small batch run writes a CSV with exactly the agreed columns
     - Error handling: bad puzzle files, missing/broken solvers, failed evaluate
-    - (GUI is covered by a manual smoke checklist, not automated tests)
+    - (GUI is tested in tests/test_interface.py and tests/test_interface_compare.py)
 """
 import csv
 import logging
@@ -443,16 +443,19 @@ def test_run_benchmark_csv_weighted_error_populated(monkeypatch, tmp_path):
 def test_proven_unsolvable_is_not_overridden_by_validation(
     monkeypatch, sample_puzzle
 ):
-    """PROVEN_UNSOLVABLE with empty placement must stay PROVEN_UNSOLVABLE.
+    """PROVEN_UNSOLVABLE from Backtracking must stay PROVEN_UNSOLVABLE.
 
-    run_one must only override SOLVED → NOT_FOUND, never other statuses.
+    run_one must not let failed validation override Backtracking's
+    PROVEN_UNSOLVABLE verdict.
     """
     from solver_types import PROVEN_UNSOLVABLE
     monkeypatch.setattr(benchmark, "ALGORITHMS", {
-        "BT": _fake_solver("BT", set(), status=PROVEN_UNSOLVABLE),
+        "Backtracking": _fake_solver(
+            "Backtracking", set(), status=PROVEN_UNSOLVABLE
+        ),
     })
 
-    result = run_one(sample_puzzle, "BT", SolverConfig(time_limit=1.0))
+    result = run_one(sample_puzzle, "Backtracking", SolverConfig(time_limit=1.0))
 
     assert result.status == PROVEN_UNSOLVABLE
     assert result.validated is False
@@ -600,3 +603,49 @@ def test_solver_config_accepts_valid_boundaries():
     assert cfg.mutation_rate == 1.0
     assert cfg.repair_rate == 0.0
     assert cfg.weights == (0.0, 0.0, 0.0)
+
+
+def test_run_benchmark_excludes_requested_subdirs(monkeypatch, tmp_path):
+    puzzles = tmp_path / "puzzles"
+    (puzzles / "7x7").mkdir(parents=True)
+    (puzzles / "edge_cases").mkdir(parents=True)
+    (puzzles / "custom").mkdir(parents=True)
+    (puzzles / "7x7" / "keep.txt").write_text(SAMPLE_EASY_TEXT, encoding="utf-8")
+    (puzzles / "edge_cases" / "skip1.txt").write_text(SAMPLE_EASY_TEXT, encoding="utf-8")
+    (puzzles / "custom" / "skip2.txt").write_text(SAMPLE_EASY_TEXT, encoding="utf-8")
+    monkeypatch.setattr(benchmark, "ALGORITHMS", {
+        "GA": _fake_solver("GA", SAMPLE_EASY_SOLUTION),
+    })
+    out = tmp_path / "out.csv"
+
+    run_benchmark(
+        puzzles_folder=puzzles,
+        config=SolverConfig(time_limit=1.0),
+        output_path=out,
+        exclude_subdirs=("edge_cases", "custom"),
+    )
+
+    rows = list(csv.DictReader(out.open(newline="", encoding="utf-8")))
+    assert len(rows) == 1
+
+
+def test_main_benchmark_default_excludes_edge_cases_and_custom(monkeypatch, tmp_path):
+    import main as main_mod
+
+    puzzles = tmp_path / "puzzles"
+    (puzzles / "7x7").mkdir(parents=True)
+    (puzzles / "edge_cases").mkdir(parents=True)
+    (puzzles / "custom").mkdir(parents=True)
+    (puzzles / "7x7" / "keep.txt").write_text(SAMPLE_EASY_TEXT, encoding="utf-8")
+    (puzzles / "edge_cases" / "skip1.txt").write_text(SAMPLE_EASY_TEXT, encoding="utf-8")
+    (puzzles / "custom" / "skip2.txt").write_text(SAMPLE_EASY_TEXT, encoding="utf-8")
+    monkeypatch.setattr(benchmark, "ALGORITHMS", {
+        "GA": _fake_solver("GA", SAMPLE_EASY_SOLUTION),
+    })
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "out.csv"
+
+    code = main_mod.main(["--benchmark", "--algorithms", "GA", "--out", str(out)])
+    assert code == 0
+    rows = list(csv.DictReader(out.open(newline="", encoding="utf-8")))
+    assert len(rows) == 1

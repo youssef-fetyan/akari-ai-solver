@@ -134,7 +134,7 @@ python summarize_results.py --csv results/edge_cases.csv --out-dir results/edge
 
 # Parameter study (population, mutation, crossover, weights for GA; repair rate for MA)
 python run_experiments.py --only population mutation crossover weights --runs 5 --time-limit 3
-python run_experiments.py --only repair
+python run_experiments.py --only repair --runs 5 --time-limit 3 --merge
 ```
 
 The generated puzzles are solvable by construction but may have more than one solution, unlike published Akari puzzles. Success rates depend on the time limit, so always report the limit next to them.
@@ -221,14 +221,13 @@ Done:
 - [x] Benchmark puzzle set generated (7x7, 10x10, 14x14) and main benchmark run
 - [x] Edge cases run (Backtracking proves unsolvable, GA and MA time out)
 - [x] GA parameter study run (population, mutation, crossover, weights)
+- [x] MA repair-rate experiment run (`python run_experiments.py --only repair --runs 5 --time-limit 3 --merge`)
+- [x] AI-style banner comments cleaned up (`# ----` separators)
 
 To do:
 
-- [ ] MA repair-rate experiment at full size (`python run_experiments.py --only repair`)
 - [ ] Decide how the results reach the report: `results/*` is git-ignored, so the CSVs and plots are not in the repository
 - [ ] Each member's report section
 - [ ] Architecture diagram and one flowchart per algorithm
-- [ ] Remove or update `AKARI_PROJECT_CONTEXT.md` (its status section is out of date)
-- [ ] Clean up AI-style banner comments (`# ----` separators)
 - [ ] Fresh-clone run test
 - [ ] Oral-defence rehearsal (each member explains their own file)

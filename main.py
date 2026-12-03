@@ -1,8 +1,27 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 from typing import Optional, Sequence
+
+_BENCHMARK_ONLY_FLAGS = frozenset({
+    "--puzzles",
+    "--exclude",
+    "--algorithms",
+    "--runs",
+    "--seed",
+    "--time-limit",
+    "--out",
+    "--record-history",
+    "--population-size",
+    "--crossover-rate",
+    "--mutation-rate",
+    "--max-generations",
+    "--repair-rate",
+    "--max-nodes",
+    "--weights",
+})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -13,8 +32,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--benchmark", action="store_true",
         help="Run batch benchmarks instead of launching the GUI.",
     )
-    parser.add_argument("--puzzles", default="puzzles",
-                        help="Folder containing .txt puzzle files.")
+    parser.add_argument(
+        "--puzzles", default=None,
+        help="Folder containing .txt puzzle files (default: puzzles, excluding edge_cases and custom).",
+    )
+    parser.add_argument(
+        "--exclude", nargs="*", default=None,
+        help="Subfolder names to skip when scanning --puzzles (default for omitted --puzzles: edge_cases custom).",
+    )
     parser.add_argument(
         "--algorithms", nargs="+",
         choices=("Backtracking", "GA", "MA"),
@@ -43,31 +68,55 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(raw_argv)
 
-    if args.runs < 1:
-        raise SystemExit("--runs must be at least 1")
-    if args.time_limit <= 0:
-        raise SystemExit("--time-limit must be greater than zero")
+    if not args.benchmark:
+        used_flags: list[str] = []
+        for token in raw_argv:
+            flag = token.partition("=")[0]
+            if flag in _BENCHMARK_ONLY_FLAGS and flag not in used_flags:
+                used_flags.append(flag)
+        if used_flags:
+            parser.error(
+                f"Benchmark-only option(s) ({', '.join(used_flags)}) "
+                "require --benchmark."
+            )
 
     if args.benchmark:
+        if args.runs < 1:
+            parser.error("--runs must be at least 1")
+
         from benchmark import run_benchmark
         from solver_types import SolverConfig
 
-        config = SolverConfig(
-            time_limit=args.time_limit,
-            seed=args.seed,
-            record_history=args.record_history,
-            population_size=args.population_size,
-            crossover_rate=args.crossover_rate,
-            mutation_rate=args.mutation_rate,
-            max_generations=args.max_generations,
-            repair_rate=args.repair_rate,
-            max_nodes=args.max_nodes,
-            weights=tuple(args.weights),
-        )
+        try:
+            config = SolverConfig(
+                time_limit=args.time_limit,
+                seed=args.seed,
+                record_history=args.record_history,
+                population_size=args.population_size,
+                crossover_rate=args.crossover_rate,
+                mutation_rate=args.mutation_rate,
+                max_generations=args.max_generations,
+                repair_rate=args.repair_rate,
+                max_nodes=args.max_nodes,
+                weights=tuple(args.weights),
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+
+        puzzles_folder = args.puzzles if args.puzzles is not None else "puzzles"
+        if args.exclude is not None:
+            exclude_subdirs = tuple(args.exclude)
+        elif args.puzzles is None:
+            exclude_subdirs = ("edge_cases", "custom")
+        else:
+            exclude_subdirs = ()
+
         output = run_benchmark(
-            puzzles_folder=args.puzzles,
+            puzzles_folder=puzzles_folder,
             algorithms=args.algorithms,
             config=config,
             runs=args.runs,
@@ -77,6 +126,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             history_folder=(
                 Path(args.out).parent / "convergence" if args.record_history else None
             ),
+            exclude_subdirs=exclude_subdirs,
         )
         print(f"Benchmark results saved to: {output}")
         return 0

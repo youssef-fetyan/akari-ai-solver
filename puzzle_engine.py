@@ -30,8 +30,9 @@ Contents:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import compress
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple, Sequence
 
 
 class PuzzleFormatError(Exception):
@@ -107,13 +108,14 @@ class Puzzle:
 
 _VALID_GRID_CHARS = frozenset(".#01234")
 _HEADER_KEYS = frozenset(("name", "difficulty", "expected"))
+_VALID_EXPECTED_VALUES = frozenset(("solvable", "unsolvable", "unknown"))
 
 
 def _parse_header_and_grid(text: str) -> tuple[dict[str, str], list[str]]:
     """Split raw text into metadata dict and grid rows.
 
     Raises PuzzleFormatError on malformed input (unknown header keys,
-    blank lines inside the grid, etc.).
+    duplicate header keys, blank lines inside the grid, etc.).
     """
     lines = text.splitlines()
 
@@ -130,6 +132,8 @@ def _parse_header_and_grid(text: str) -> tuple[dict[str, str], list[str]]:
             key = key.strip().lower()
             if key not in _HEADER_KEYS:
                 raise PuzzleFormatError(f"Unknown header key '{key}'.")
+            if key in header:
+                raise PuzzleFormatError(f"Duplicate header key '{key}'.")
             header[key] = value.strip()
             idx += 1
             continue
@@ -158,8 +162,6 @@ def _validate_grid(grid_rows: list[str]) -> None:
         raise PuzzleFormatError("Puzzle grid is empty (no grid rows found).")
 
     expected_len = len(grid_rows[0])
-    if expected_len == 0:
-        raise PuzzleFormatError("Puzzle grid has an empty first row.")
 
     for i, row in enumerate(grid_rows):
         if len(row) != expected_len:
@@ -252,6 +254,11 @@ def _build_puzzle(header: dict[str, str], grid_rows: list[str],
     name = header.get("name") or fallback_name
     difficulty = header.get("difficulty") or "unknown"
     expected = header.get("expected") or "unknown"
+    if expected not in _VALID_EXPECTED_VALUES:
+        raise PuzzleFormatError(
+            f"Invalid expected header value '{expected}'; "
+            f"expected one of {sorted(_VALID_EXPECTED_VALUES)}."
+        )
 
     return Puzzle(
         rows=nrows,
@@ -369,30 +376,43 @@ def evaluate(
     """
     _validate_placement(puzzle, placement)
 
-    placement_set = frozenset(placement)
+    placement_set = (
+        placement
+        if isinstance(placement, (set, frozenset))
+        else frozenset(placement)
+    )
     sorted_bulbs = sorted(placement_set)
 
+    h_index = puzzle._h_seg_index
+    v_index = puzzle._v_seg_index
+
     lit: set[tuple[int, int]] = set()
+    h_buckets: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    v_buckets: dict[tuple[int, int], list[tuple[int, int]]] = {}
     for bulb in sorted_bulbs:
-        lit.update(puzzle._h_seg_index[bulb])
-        lit.update(puzzle._v_seg_index[bulb])
+        h_seg = h_index[bulb]
+        v_seg = v_index[bulb]
+        lit.update(h_seg)
+        lit.update(v_seg)
+
+        h_key = h_seg[0]
+        bucket = h_buckets.get(h_key)
+        if bucket is None:
+            h_buckets[h_key] = [bulb]
+        else:
+            bucket.append(bulb)
+
+        v_key = v_seg[0]
+        bucket = v_buckets.get(v_key)
+        if bucket is None:
+            v_buckets[v_key] = [bulb]
+        else:
+            bucket.append(bulb)
+
     unlit_list = [c for c in puzzle.white_cells if c not in lit]
 
     conflict_pairs: list[tuple[tuple[int, int], tuple[int, int]]] = []
     total_conflicts = 0
-
-    h_buckets: dict[tuple[int, int], list[tuple[int, int]]] = {}
-    v_buckets: dict[tuple[int, int], list[tuple[int, int]]] = {}
-    for bulb in sorted_bulbs:
-        h_key = puzzle._h_seg_index[bulb][0]
-        if h_key not in h_buckets:
-            h_buckets[h_key] = []
-        h_buckets[h_key].append(bulb)
-
-        v_key = puzzle._v_seg_index[bulb][0]
-        if v_key not in v_buckets:
-            v_buckets[v_key] = []
-        v_buckets[v_key].append(bulb)
 
     for buckets in (h_buckets, v_buckets):
         for bulbs_in_seg in buckets.values():
@@ -408,7 +428,10 @@ def evaluate(
     violated: list[tuple[int, int, int, int]] = []
     total_deviation = 0
     for nc in puzzle.numbered_cells:
-        actual = sum(1 for adj in nc.adjacent_whites if adj in placement_set)
+        actual = 0
+        for adj in nc.adjacent_whites:
+            if adj in placement_set:
+                actual += 1
         dev = abs(actual - nc.number)
         if dev > 0:
             total_deviation += dev
@@ -422,6 +445,100 @@ def evaluate(
         conflict_pairs=tuple(conflict_pairs),
         violated_numbered=tuple(violated),
     )
+
+
+def _make_gene_evaluator(
+    puzzle: Puzzle,
+) -> Callable[[Sequence[int]], tuple[int, int, int]]:
+    """Build a lightweight fast-path evaluator for validated 0/1 gene vectors.
+
+    Returns a callable ``eval_genes(genes) -> (unlit, conflicts, deviation)``
+    that matches ``evaluate(puzzle, genes_to_placement(puzzle, genes))`` on
+    every valid 0/1 gene vector without allocating placement sets, sorting
+    bulbs, or constructing diagnostic tuples.
+    """
+    num_white = len(puzzle.white_cells)
+    white_bit = {cell: 1 << idx for idx, cell in enumerate(puzzle.white_cells)}
+
+    h_id_by_seg = {seg: idx for idx, seg in enumerate(puzzle.h_segments)}
+    num_h = len(puzzle.h_segments)
+    v_id_by_seg = {
+        seg: num_h + idx for idx, seg in enumerate(puzzle.v_segments)
+    }
+    num_segs = num_h + len(puzzle.v_segments)
+
+    h_masks = []
+    for seg in puzzle.h_segments:
+        m = 0
+        for cell in seg:
+            m |= white_bit[cell]
+        h_masks.append(m)
+
+    v_masks = []
+    for seg in puzzle.v_segments:
+        m = 0
+        for cell in seg:
+            m |= white_bit[cell]
+        v_masks.append(m)
+
+    gene_entries = tuple(
+        (
+            h_masks[h_id_by_seg[puzzle._h_seg_index[cell]]]
+            | v_masks[v_id_by_seg[puzzle._v_seg_index[cell]] - num_h],
+            h_id_by_seg[puzzle._h_seg_index[cell]],
+            v_id_by_seg[puzzle._v_seg_index[cell]],
+        )
+        for cell in puzzle.eligible_cells
+    )
+
+    elig_idx = {cell: idx for idx, cell in enumerate(puzzle.eligible_cells)}
+    const_deviation = 0
+    num_specs_list: list[tuple[int, tuple[int, ...]]] = []
+    for nc in puzzle.numbered_cells:
+        if nc.number == 0:
+            # Eligible cells exclude all white neighbours of '0' cells, so
+            # actual adjacent bulbs is always 0 -> deviation is always 0.
+            continue
+        adj_indices = tuple(
+            elig_idx[adj] for adj in nc.adjacent_whites if adj in elig_idx
+        )
+        if not adj_indices:
+            const_deviation += nc.number
+        else:
+            num_specs_list.append((nc.number, adj_indices))
+    num_specs = tuple(num_specs_list)
+    zero_segs = [0] * num_segs
+
+    def eval_genes(genes: Sequence[int]) -> tuple[int, int, int]:
+        lit_mask = 0
+        conflicts = 0
+        seg_cnt = zero_segs.copy()
+        for vis_mask, hs, vs in compress(gene_entries, genes):
+            lit_mask |= vis_mask
+            c = seg_cnt[hs]
+            if c:
+                conflicts += c
+            seg_cnt[hs] = c + 1
+            c = seg_cnt[vs]
+            if c:
+                conflicts += c
+            seg_cnt[vs] = c + 1
+
+        unlit = num_white - lit_mask.bit_count()
+
+        deviation = const_deviation
+        for req, adj in num_specs:
+            actual = 0
+            for idx in adj:
+                actual += genes[idx]
+            if actual > req:
+                deviation += actual - req
+            else:
+                deviation += req - actual
+
+        return unlit, conflicts, deviation
+
+    return eval_genes
 
 
 def genes_to_placement(
