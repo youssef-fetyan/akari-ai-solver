@@ -66,6 +66,8 @@ akari-project/
 ├── summarize_results.py     summary tables from a benchmark CSV, GA vs MA convergence chart
 ├── run_experiments.py       one-factor-at-a-time parameter study for GA and MA
 ├── interface.py             Tkinter GUI (levels, Compare all, convergence chart)
+├── docs/
+│   └── diagrams/            architecture, use-case, sequence & algorithm flowcharts (PNG + draw.io source/)
 ├── puzzles/
 │   ├── 7x7/                 sample_easy.txt + 10 generated puzzles
 │   ├── 10x10/               10 generated puzzles
@@ -223,21 +225,13 @@ report = validate_solution(puzzle, placement)           # ValidationReport: .val
 
 ---
 
-## Report / delivery checklist
+## Diagrams & Documentation
 
-Done:
+High-resolution system and algorithm diagrams are provided under `docs/diagrams/` (exported PNGs directly in `docs/diagrams/`, editable Draw.io files in `docs/diagrams/source/`):
 
-- [x] All modules implemented, tests pass (`pytest`)
-- [x] Benchmark puzzle set generated (7x7, 10x10, 14x14) plus verified `puzzles/hard/` stress-test suite and main benchmark run
-- [x] Edge cases run (Backtracking proves unsolvable, GA and MA time out)
-- [x] GA parameter study run (population, mutation, crossover, weights)
-- [x] MA repair-rate experiment run (`python run_experiments.py --only repair --runs 5 --time-limit 3 --merge`)
-- [x] AI-style banner comments cleaned up (`# ----` separators)
-
-To do:
-
-- [ ] Decide how the results reach the report: `results/*` is git-ignored, so the CSVs and plots are not in the repository
-- [ ] Each member's report section
-- [ ] Architecture diagram and one flowchart per algorithm
-- [ ] Fresh-clone run test
-- [ ] Oral-defence rehearsal (each member explains their own file)
+- `01_system_architecture.png` — Layered system architecture & module dependencies
+- `02_use_case.png` — Use case diagram (GUI User & CLI Researcher)
+- `03_sequence_solve_validate.png` — End-to-end solve, independent validation & UI rendering sequence
+- `04_flowchart_backtracking.png` — Backtracking solver (iterative DFS, propagation, MRV)
+- `05_flowchart_ga.png` — Binary Genetic Algorithm (selection, crossover/mutation, stagnation escape)
+- `06_flowchart_ma.png` — Memetic Algorithm (shared GA loop + Lamarckian local search repair)

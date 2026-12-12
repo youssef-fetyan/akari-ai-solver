@@ -1,0 +1,322 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" modified="2026-12-10T17:15:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="01-system-architecture" name="01_system_architecture">
+    <mxGraphModel dx="1840" dy="1840" grid="1" gridSize="20" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1840" pageHeight="1840" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="&lt;span style=&quot;font-size:16px;&quot;&gt;&lt;b&gt;Akari Solver — Layered System Architecture &amp;amp; Module Dependencies&lt;/b&gt;&lt;/span&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Helvetica;fontSize=16;fontStyle=1;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="160" y="20" width="1480" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="L_CLI" value="1. Entrypoints &amp;amp; Research CLI Layer" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#F4F8FE;strokeColor=#6C8EBF;verticalAlign=top;align=left;spacingTop=14;spacingLeft=18;spacingRight=18;fontFamily=Helvetica;fontSize=13;fontStyle=1;fontColor=#1E293B;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="100" width="1480" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="main" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;main.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;main(), build_parser()&lt;br&gt;GUI default | --benchmark" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#DAE8FC;strokeColor=#6C8EBF;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_CLI">
+          <mxGeometry x="40" y="60" width="320" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="summarize" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;summarize_results.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;summarize(), write_summary_files()&lt;br&gt;plot_overlay() [--overlay]" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#DAE8FC;strokeColor=#6C8EBF;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_CLI">
+          <mxGeometry x="400" y="60" width="320" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="experiments" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;run_experiments.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;run_setting(), summarise()&lt;br&gt;One-factor GA/MA study" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#DAE8FC;strokeColor=#6C8EBF;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_CLI">
+          <mxGeometry x="760" y="60" width="320" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="make_puzzles" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;make_benchmark_puzzles.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;main()&lt;br&gt;Build 7x7 / 10x10 / 14x14 sets" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#DAE8FC;strokeColor=#6C8EBF;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_CLI">
+          <mxGeometry x="1120" y="60" width="320" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="L_UI" value="2. Presentation &amp;amp; Headless Generation Layer" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#F8FAFC;strokeColor=#94A3B8;verticalAlign=top;align=left;spacingTop=14;spacingLeft=18;spacingRight=18;fontFamily=Helvetica;fontSize=13;fontStyle=1;fontColor=#1E293B;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="360" width="1480" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="interface" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;interface.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;launch_gui(), AkariApp, ComparisonWindow&lt;br&gt;run_comparison(), analyse_placement()&lt;br&gt;Daemon Thread + _ResultHolder" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#FFFFFF;strokeColor=#475569;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_UI">
+          <mxGeometry x="40" y="60" width="420" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="generator" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;puzzle_generator.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;generate_grid(), edit_grid()&lt;br&gt;grid_to_puzzle(), write_puzzle()&lt;br&gt;(Headless: no Tkinter)" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#FFFFFF;strokeColor=#475569;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_UI">
+          <mxGeometry x="1060" y="60" width="380" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="L_HARNESS" value="3. Shared Harness &amp;amp; Orchestration Layer" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#F4F8FE;strokeColor=#6C8EBF;verticalAlign=top;align=left;spacingTop=14;spacingLeft=18;spacingRight=18;fontFamily=Helvetica;fontSize=13;fontStyle=1;fontColor=#1E293B;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="660" width="1480" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="benchmark" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;benchmark.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;ALGORITHMS registry, is_available(), _load_solver()&lt;br&gt;run_one() [time + independent validate + evaluate]&lt;br&gt;run_benchmark() [CSV + optional plots], plot_convergence()" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#DAE8FC;strokeColor=#6C8EBF;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_HARNESS">
+          <mxGeometry x="340" y="60" width="800" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="L_SOLVERS" value="4. Solver Layer" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#FFFDF5;strokeColor=#D6B656;verticalAlign=top;align=left;spacingTop=14;spacingLeft=18;spacingRight=18;fontFamily=Helvetica;fontSize=13;fontStyle=1;fontColor=#1E293B;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="960" width="1480" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="bt" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;backtracking.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;solve_backtracking()&lt;br&gt;_BacktrackingSolver&lt;br&gt;(Complete DFS + MRV)" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#FFF2CC;strokeColor=#D6B656;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_SOLVERS">
+          <mxGeometry x="40" y="60" width="360" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="ga" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;genetic_algorithm.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;solve_ga(), run_ga()&lt;br&gt;weighted_error(), RepairFn&lt;br&gt;(Binary GA + Restarts)" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#FFF2CC;strokeColor=#D6B656;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_SOLVERS">
+          <mxGeometry x="540" y="60" width="360" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="ma" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;memetic_algorithm.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;solve_ma(), _make_repair_fn()&lt;br&gt;_repair_genes(), _Board, _PuzzleData&lt;br&gt;(Lamarckian Local Search)" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#FFF2CC;strokeColor=#D6B656;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_SOLVERS">
+          <mxGeometry x="1080" y="60" width="360" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="L_CORE" value="5. Core Domain &amp;amp; Verification Layer (Zero Internal Imports)" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#F4FAF4;strokeColor=#82B366;verticalAlign=top;align=left;spacingTop=14;spacingLeft=18;spacingRight=18;fontFamily=Helvetica;fontSize=13;fontStyle=1;fontColor=#1E293B;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="160" y="1340" width="1480" height="240" as="geometry" />
+        </mxCell>
+        <mxCell id="engine" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;puzzle_engine.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;Puzzle, NumberedCell, ErrorBreakdown&lt;br&gt;load_puzzle(), parse_puzzle(), visible_cells()&lt;br&gt;illuminated_cells(), evaluate(), _make_gene_evaluator()&lt;br&gt;genes_to_placement(), placement_to_genes()" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#D5E8D4;strokeColor=#82B366;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_CORE">
+          <mxGeometry x="40" y="60" width="500" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="types" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;solver_types.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;SolverConfig, SolverResult&lt;br&gt;SOLVED | PROVEN_UNSOLVABLE&lt;br&gt;TIMEOUT | NOT_FOUND" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#D5E8D4;strokeColor=#82B366;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_CORE">
+          <mxGeometry x="620" y="60" width="340" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="validator" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;validator.py&lt;/b&gt;&lt;/span&gt;&lt;br&gt;validate_solution()&lt;br&gt;ValidationReport, Violation&lt;br&gt;(Reads raw_grid, rows, cols ONLY)" style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#D5E8D4;strokeColor=#82B366;align=center;verticalAlign=middle;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;" vertex="1" parent="L_CORE">
+          <mxGeometry x="1040" y="60" width="400" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="note_contracts" value="&lt;span style=&quot;font-size:13px;&quot;&gt;&lt;b&gt;Architectural Contracts (CONTRACTS.md):&lt;/b&gt;&lt;/span&gt;&lt;br&gt;• Acyclic dependencies: Layer 5 imports stdlib only.   • validator.py NEVER imports puzzle_engine.py.&lt;br&gt;• genetic_algorithm.py NEVER imports memetic_algorithm.py.   • interface.py NEVER imports solver files directly.&lt;br&gt;• Lazy imports in main.py / run_experiments.py / summarize_results.py also read SolverConfig &amp;amp; load_puzzle()." style="rounded=1;absoluteArcSize=1;whiteSpace=wrap;html=1;arcSize=8;strokeWidth=1.5;fillColor=#FFF2CC;strokeColor=#D6B656;align=left;verticalAlign=top;spacing=8;fontFamily=Helvetica;fontSize=12;fontColor=#0F172A;spacingLeft=12;spacingRight=12;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="160" y="1640" width="1480" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="e_main_ui" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;exitX=0.4375;exitY=1.0;exitDx=0;exitDy=0;entryX=0.333333;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="main" target="interface">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_main_ui_lbl" value="lazy: launch_gui()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_main_ui">
+          <mxGeometry x="-0.1" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_main_bench" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;exitX=0.875;exitY=1.0;exitDx=0;exitDy=0;entryX=0.25;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="main" target="benchmark">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="480" y="300" />
+              <mxPoint x="700" y="300" />
+              <mxPoint x="700" y="720" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_main_bench_lbl" value="lazy: run_benchmark()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_main_bench">
+          <mxGeometry x="0.68" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_sum_bench" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;exitX=0.6875;exitY=1.0;exitDx=0;exitDy=0;entryX=0.35;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="summarize" target="benchmark">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sum_bench_lbl" value="lazy (--overlay):&lt;br&gt;run_one()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_sum_bench">
+          <mxGeometry x="-0.45" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_exp_bench" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;exitX=0.5;exitY=1.0;exitDx=0;exitDy=0;entryX=0.725;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="experiments" target="benchmark">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_exp_bench_lbl" value="lazy: run_one()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_exp_bench">
+          <mxGeometry x="-0.45" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_make_gen" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.4375;exitY=1.0;exitDx=0;exitDy=0;entryX=0.526316;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="make_puzzles" target="generator">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_make_gen_lbl" value="generate_grid()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_make_gen">
+          <mxGeometry x="-0.1" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_make_val" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=1.0;exitY=0.6;exitDx=0;exitDy=0;entryX=1.0;entryY=0.625;entryDx=0;entryDy=0;" edge="1" parent="1" source="make_puzzles" target="validator">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1740" y="220" />
+              <mxPoint x="1740" y="1500" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_make_val_lbl" value="validate_solution()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_make_val">
+          <mxGeometry x="0.0" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ui_bench" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.809524;exitY=1.0;exitDx=0;exitDy=0;entryX=0.05;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="interface" target="benchmark">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ui_bench_lbl" value="ALGORITHMS, run_one()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_ui_bench">
+          <mxGeometry x="-0.15" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ui_gen" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="interface" target="generator">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ui_gen_lbl" value="generate / edit / save" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_ui_gen">
+          <mxGeometry x="0.0" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-14" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ui_eng" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.75;entryDx=0;entryDy=0;" edge="1" parent="1" source="interface" target="engine">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="40" y="480" />
+              <mxPoint x="40" y="1520" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ui_eng_lbl" value="load_puzzle(), evaluate()&lt;br&gt;illuminated_cells()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_ui_eng">
+          <mxGeometry x="-0.15" y="0" relative="1" as="geometry">
+            <mxPoint x="30" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_gen_eng" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.526316;exitY=1.0;exitDx=0;exitDy=0;entryX=0.0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="generator" target="engine">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1420" y="620" />
+              <mxPoint x="100" y="620" />
+              <mxPoint x="100" y="1480" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_gen_eng_lbl" value="parse_puzzle()&lt;br&gt;visible_cells()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_gen_eng">
+          <mxGeometry x="-0.75" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-16" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_bt" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.05;exitY=1.0;exitDx=0;exitDy=0;entryX=0.5;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="benchmark" target="bt">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="540" y="900" />
+              <mxPoint x="380" y="900" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_bt_lbl" value="_load_solver()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_bench_bt">
+          <mxGeometry x="-0.1" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-14" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_ga" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.475;exitY=1.0;exitDx=0;exitDy=0;entryX=0.5;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="benchmark" target="ga">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_bench_ga_lbl" value="_load_solver()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_bench_ga">
+          <mxGeometry x="-0.1" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_ma" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.925;exitY=1.0;exitDx=0;exitDy=0;entryX=0.5;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="benchmark" target="ma">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1240" y="900" />
+              <mxPoint x="1420" y="900" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_ma_lbl" value="_load_solver()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_bench_ma">
+          <mxGeometry x="-0.1" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-14" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_eng" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.0;entryY=0.25;entryDx=0;entryDy=0;" edge="1" parent="1" source="benchmark" target="engine">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="140" y="780" />
+              <mxPoint x="140" y="1440" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_eng_lbl" value="load_puzzle(), evaluate()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_bench_eng">
+          <mxGeometry x="-0.62" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-14" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_val" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=1.0;exitY=0.5;exitDx=0;exitDy=0;entryX=1.0;entryY=0.25;entryDx=0;entryDy=0;" edge="1" parent="1" source="benchmark" target="validator">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1680" y="780" />
+              <mxPoint x="1680" y="1440" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_val_lbl" value="validate_solution()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_bench_val">
+          <mxGeometry x="-0.62" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-14" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_types" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.15;exitY=1.0;exitDx=0;exitDy=0;entryX=0.058824;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="benchmark" target="types">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="620" y="1180" />
+              <mxPoint x="800" y="1180" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bench_types_lbl" value="SolverConfig / Result" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_bench_types">
+          <mxGeometry x="-0.55" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ma_ga" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.0;exitY=0.5;exitDx=0;exitDy=0;entryX=1.0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="ma" target="ga">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ma_ga_lbl" value="run_ga(repair_fn)&lt;br&gt;(MA -&amp;gt; GA only)" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_ma_ga">
+          <mxGeometry x="0.0" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-24" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bt_eng" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.388889;exitY=1.0;exitDx=0;exitDy=0;entryX=0.28;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="bt" target="engine">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_bt_eng_lbl" value="visible_cells()&lt;br&gt;evaluate()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_bt_eng">
+          <mxGeometry x="0.0" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bt_types" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.833333;exitY=1.0;exitDx=0;exitDy=0;entryX=0.235294;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="bt" target="types">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="500" y="1220" />
+              <mxPoint x="860" y="1220" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_bt_types_lbl" value="SolverConfig / Result" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_bt_types">
+          <mxGeometry x="-0.05" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-12" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ga_eng" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.222222;exitY=1.0;exitDx=0;exitDy=0;entryX=0.68;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="ga" target="engine">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="780" y="1260" />
+              <mxPoint x="540" y="1260" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ga_eng_lbl" value="_make_gene_evaluator()&lt;br&gt;evaluate(), genes_to_placement()" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_ga_eng">
+          <mxGeometry x="0.05" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="16" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ga_types" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.722222;exitY=1.0;exitDx=0;exitDy=0;entryX=0.529412;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="ga" target="types">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ga_types_lbl" value="SolverConfig / Result" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_ga_types">
+          <mxGeometry x="-0.1" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ma_eng" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.277778;exitY=1.0;exitDx=0;exitDy=0;entryX=0.92;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="ma" target="engine">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1340" y="1300" />
+              <mxPoint x="660" y="1300" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ma_eng_lbl" value="visible_cells()&lt;br&gt;genes &amp;lt;-&amp;gt; placement" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_ma_eng">
+          <mxGeometry x="-0.45" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="14" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ma_types" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#334155;strokeWidth=1.5;fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;endArrow=classic;endFill=1;exitX=0.611111;exitY=1.0;exitDx=0;exitDy=0;entryX=0.882353;entryY=0.0;entryDx=0;entryDy=0;" edge="1" parent="1" source="ma" target="types">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1460" y="1200" />
+              <mxPoint x="1080" y="1200" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_ma_types_lbl" value="SolverConfig / Result" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontFamily=Helvetica;fontSize=12;fontColor=#334155;labelBackgroundColor=#FFFFFF;" vertex="1" connectable="0" parent="e_ma_types">
+          <mxGeometry x="-0.05" y="0" relative="1" as="geometry">
+            <mxPoint x="0" y="-12" as="offset" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
