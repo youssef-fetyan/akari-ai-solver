@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from akari.core.types import (
-    CROSSOVER_METHODS,
-    MUTATION_METHODS,
+    CROSSOVER_TYPES,
+    MUTATION_TYPES,
     PARENT_SELECTIONS,
     SURVIVOR_SELECTIONS,
 )
@@ -27,9 +27,8 @@ _BENCHMARK_ONLY_FLAGS = frozenset({
     "--max-generations",
     "--repair-rate",
     "--parent-selection",
-    "--tournament-size",
-    "--crossover-method",
-    "--mutation-method",
+    "--crossover-type",
+    "--mutation-type",
     "--survivor-selection",
     "--elite-count",
     "--max-nodes",
@@ -75,11 +74,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-generations", type=int, default=None)
     parser.add_argument("--repair-rate", type=float, default=None)
     parser.add_argument("--parent-selection", choices=PARENT_SELECTIONS, default="tournament")
-    parser.add_argument("--tournament-size", type=int, default=None)
-    parser.add_argument("--crossover-method", choices=CROSSOVER_METHODS, default="two_point")
-    parser.add_argument("--mutation-method", choices=MUTATION_METHODS, default="bit_flip")
+    parser.add_argument("--crossover-type", choices=CROSSOVER_TYPES, default="two_point")
+    parser.add_argument("--mutation-type", choices=MUTATION_TYPES, default="bit_flip")
     parser.add_argument("--survivor-selection", choices=SURVIVOR_SELECTIONS, default="generational")
-    parser.add_argument("--elite-count", type=int, default=None)
+    parser.add_argument("--elite-count", type=int, default=1)
     parser.add_argument("--max-nodes", type=int, default=None)
     parser.add_argument("--weights", type=float, nargs=3, default=(1, 1, 1),
                         metavar=("UNLIT", "CONFLICTS", "DEVIATION"))
@@ -121,9 +119,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 max_generations=args.max_generations,
                 repair_rate=args.repair_rate,
                 parent_selection=args.parent_selection,
-                tournament_size=args.tournament_size,
-                crossover_method=args.crossover_method,
-                mutation_method=args.mutation_method,
+                crossover_type=args.crossover_type,
+                mutation_type=args.mutation_type,
                 survivor_selection=args.survivor_selection,
                 elite_count=args.elite_count,
                 max_nodes=args.max_nodes,

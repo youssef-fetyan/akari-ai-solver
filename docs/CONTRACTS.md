@@ -174,7 +174,12 @@ Public fields:
 ### `SolverConfig` (one flat object; every solver reads only its own fields)
 
 - **Common:** `time_limit` (seconds, **mandatory**), `seed`, `record_history`
-- **GA/MA:** `population_size`, `crossover_rate`, `mutation_rate`, `max_generations`, `weights` (default `(1, 1, 1)`), plus any extra GA fields Moaz needs (e.g. tournament size, elite count), added via PR
+- **GA/MA:** `population_size`, `crossover_rate`, `mutation_rate`, `max_generations`, `weights` (default `(1, 1, 1)`), plus the optional operator fields below (additive; each default reproduces the original behaviour and PRNG stream exactly, so all existing callers are unaffected). Unknown names or a negative `elite_count` raise `ValueError`:
+  - `parent_selection`: `tournament` (default, 3-way) / `roulette` (weight `1 / (1 + weighted_error)`) / `rank` (linear rank)
+  - `crossover_type`: `two_point` (default) / `single_point` / `uniform`
+  - `mutation_type`: `bit_flip` (default) / `swap` (swaps a random 1 gene with a random 0 gene, preserving the bulb count)
+  - `survivor_selection`: `generational` (default, elitism) / `mu_plus_lambda` (best `population_size` of parents + offspring)
+  - `elite_count`: default `1`; clamped by the GA to `0 <= elite_count < population_size`
 - **MA only:** `repair_rate`
 - **Backtracking only:** `max_nodes` (optional)
 

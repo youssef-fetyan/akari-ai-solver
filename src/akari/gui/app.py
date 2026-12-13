@@ -68,8 +68,8 @@ from akari.core.generator import (
     write_puzzle,
 )
 from akari.core.types import (
-    CROSSOVER_METHODS,
-    MUTATION_METHODS,
+    CROSSOVER_TYPES,
+    MUTATION_TYPES,
     PARENT_SELECTIONS,
     SOLVED,
     SURVIVOR_SELECTIONS,
@@ -147,9 +147,9 @@ PRIMARY_RESULT_KEYS: tuple[str, ...] = ("status", "elapsed", "bulbs", "validated
 _COMMON = {"time_limit", "seed"}
 _EVOLUTIONARY = _COMMON | {
     "population_size", "crossover_rate", "mutation_rate", "max_generations",
-    "parent_selection", "tournament_size", "crossover_method",
-    "mutation_method", "survivor_selection", "elite_count",
     "w_unlit", "w_conflicts", "w_deviation",
+    "parent_selection", "crossover_type", "mutation_type",
+    "survivor_selection", "elite_count",
 }
 FIELDS_USED: dict[str, set[str]] = {
     "Backtracking": _COMMON | {"max_nodes"},
@@ -157,25 +157,12 @@ FIELDS_USED: dict[str, set[str]] = {
     "MA": _EVOLUTIONARY | {"repair_rate"},
 }
 
-CHOICE_FIELDS: dict[str, tuple[str, ...]] = {
-    "parent_selection": PARENT_SELECTIONS,
-    "crossover_method": CROSSOVER_METHODS,
-    "mutation_method": MUTATION_METHODS,
-    "survivor_selection": SURVIVOR_SELECTIONS,
-}
-
 FIELD_SPECS: list[tuple[str, str, str, str]] = [
     ("time_limit", "Time limit (s)", "10", ""),
     ("seed", "Seed", "0", "empty = random"),
     ("population_size", "Population size", "", "default 100"),
-    ("parent_selection", "Parent selection", "tournament", ""),
-    ("tournament_size", "Tournament size", "", "default 3"),
-    ("crossover_method", "Crossover method", "two_point", ""),
     ("crossover_rate", "Crossover rate", "", "default 0.8"),
-    ("mutation_method", "Mutation method", "bit_flip", ""),
     ("mutation_rate", "Mutation rate", "", "default 1/genes"),
-    ("survivor_selection", "Survivor selection", "generational", ""),
-    ("elite_count", "Elitism count", "", "default 1"),
     ("max_generations", "Max generations", "", "empty = no limit"),
     ("repair_rate", "Repair rate (MA)", "", "default 1.0"),
     ("max_nodes", "Max nodes (BT)", "", "empty = no limit"),
@@ -185,6 +172,20 @@ FIELD_SPECS: list[tuple[str, str, str, str]] = [
 ]
 
 BASIC_FIELDS = ("time_limit", "seed")
+
+# GA / MA operator options shown in the collapsible panel:
+# (key, label, default, allowed values). Names mirror SolverConfig; an empty
+# ``allowed`` tuple marks the integer spinbox (elite count).
+OPERATOR_SPECS: list[tuple[str, str, str, tuple[str, ...]]] = [
+    ("parent_selection", "Parent selection", "tournament", PARENT_SELECTIONS),
+    ("crossover_type", "Crossover", "two_point", CROSSOVER_TYPES),
+    ("mutation_type", "Mutation", "bit_flip", MUTATION_TYPES),
+    ("survivor_selection", "Survivors", "generational", SURVIVOR_SELECTIONS),
+    ("elite_count", "Elite count", "1", ()),
+]
+OPERATOR_DEFAULTS: dict[str, str] = {
+    key: default for key, _label, default, _allowed in OPERATOR_SPECS
+}
 
 RESULT_ROWS: list[tuple[str, str]] = [
     ("status", "Status"),
@@ -228,6 +229,11 @@ def build_config(fields: dict[str, str]) -> SolverConfig:
         _parse(fields["w_conflicts"], float, "Weight (conflicts)", True),
         _parse(fields["w_deviation"], float, "Weight (numbers)", True),
     )
+    operators = {
+        key: fields.get(key, default).strip() or default
+        for key, default in OPERATOR_DEFAULTS.items()
+    }
+    elite_count = _parse(operators.pop("elite_count"), int, "Elite count", True)
     return SolverConfig(
         time_limit=_parse(fields["time_limit"], float, "Time limit", True),
         seed=_parse(fields["seed"], int, "Seed"),
@@ -237,13 +243,9 @@ def build_config(fields: dict[str, str]) -> SolverConfig:
         max_generations=_parse(fields["max_generations"], int, "Max generations"),
         weights=weights,
         repair_rate=_parse(fields["repair_rate"], float, "Repair rate"),
-        parent_selection=(fields.get("parent_selection") or "tournament").strip(),
-        tournament_size=_parse(fields.get("tournament_size", ""), int, "Tournament size"),
-        crossover_method=(fields.get("crossover_method") or "two_point").strip(),
-        mutation_method=(fields.get("mutation_method") or "bit_flip").strip(),
-        survivor_selection=(fields.get("survivor_selection") or "generational").strip(),
-        elite_count=_parse(fields.get("elite_count", ""), int, "Elitism count"),
         max_nodes=_parse(fields["max_nodes"], int, "Max nodes"),
+        elite_count=elite_count,
+        **operators,
     )
 
 
@@ -904,13 +906,7 @@ class AkariApp(ttk.Frame):
             ttk.Label(parent, text=label, style="Card.TLabel").grid(
                 row=row, column=0, sticky="w", pady=3,
             )
-            if key in CHOICE_FIELDS:
-                entry = ttk.Combobox(
-                    parent, textvariable=var, values=CHOICE_FIELDS[key],
-                    state="readonly", width=13,
-                )
-            else:
-                entry = ttk.Entry(parent, textvariable=var, width=10)
+            entry = ttk.Entry(parent, textvariable=var, width=10)
             entry.grid(row=row, column=1, sticky="w", pady=3, padx=(10, 0))
             if hint:
                 ttk.Label(parent, text=hint, style="Muted.TLabel").grid(
@@ -922,6 +918,43 @@ class AkariApp(ttk.Frame):
                 advanced_row += 1
             self.vars[key] = var
             self.entries[key] = entry
+
+        # Operator options: compact 2-column sub-grid inside the collapsible
+        # panel so expanding it keeps the sidebar height manageable.
+        ops_frame = ttk.Frame(self.advanced_frame, style="Inner.TFrame")
+        ops_frame.grid(
+            row=advanced_row, column=0, columnspan=3, sticky="ew", pady=(6, 0),
+        )
+        ops_frame.columnconfigure(0, weight=1, uniform="op_col")
+        ops_frame.columnconfigure(1, weight=1, uniform="op_col")
+        for idx, (key, label, default, allowed) in enumerate(OPERATOR_SPECS):
+            var = tk.StringVar(value=default)
+            if allowed:
+                cell = ttk.Frame(ops_frame, style="Inner.TFrame")
+                cell.grid(
+                    row=idx // 2, column=idx % 2, sticky="ew",
+                    padx=(0 if idx % 2 == 0 else 8, 0), pady=2,
+                )
+                ttk.Label(cell, text=label, style="Muted.TLabel").pack(anchor="w")
+                widget = ttk.Combobox(
+                    cell, textvariable=var, values=allowed,
+                    state="readonly", width=13,
+                )
+                widget.pack(fill="x", pady=(1, 0))
+            else:
+                cell = ttk.Frame(ops_frame, style="Inner.TFrame")
+                cell.grid(
+                    row=idx // 2, column=0, columnspan=2, sticky="w", pady=(4, 0),
+                )
+                ttk.Label(cell, text=label, style="Card.TLabel").pack(side="left")
+                widget = ttk.Spinbox(
+                    cell, textvariable=var, from_=0, to=50,
+                    increment=1, width=5,
+                )
+                widget.pack(side="left", padx=(10, 0))
+            self.vars[key] = var
+            self.entries[key] = widget
+        advanced_row += 1
 
         self.advanced_toggle = ttk.Button(
             solver_card, text=ADVANCED_CLOSED, style="Link.TButton",
@@ -1219,6 +1252,7 @@ class AkariApp(ttk.Frame):
         """
         active = self._active_field_keys()
         defaults = {key: default for key, _label, default, _hint in FIELD_SPECS}
+        defaults.update(OPERATOR_DEFAULTS)
         return build_config({
             key: var.get() if key in active else defaults[key]
             for key, var in self.vars.items()

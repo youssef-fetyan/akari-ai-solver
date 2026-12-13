@@ -28,8 +28,8 @@ from akari.core.generator import (
     write_puzzle,
 )
 from akari.core.types import (
-    CROSSOVER_METHODS,
-    MUTATION_METHODS,
+    CROSSOVER_TYPES,
+    MUTATION_TYPES,
     NOT_FOUND,
     PARENT_SELECTIONS,
     PROVEN_UNSOLVABLE,
@@ -44,11 +44,11 @@ from akari.core.validator import ValidationReport, Violation, validate_solution
 
 __all__ = [
     "CELL_CYCLE",
-    "CROSSOVER_METHODS",
+    "CROSSOVER_TYPES",
     "ErrorBreakdown",
     "LEVELS",
     "MAX_SIZE",
-    "MUTATION_METHODS",
+    "MUTATION_TYPES",
     "NOT_FOUND",
     "NumberedCell",
     "PARENT_SELECTIONS",
