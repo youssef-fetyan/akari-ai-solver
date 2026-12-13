@@ -36,6 +36,12 @@ VALID_STATUSES = frozenset({
     SOLVED, PROVEN_UNSOLVABLE, TIMEOUT, NOT_FOUND
 })
 
+# Operator names accepted by the GA / MA (first entry = the default).
+PARENT_SELECTIONS = ("tournament", "roulette", "rank")
+CROSSOVER_TYPES = ("two_point", "single_point", "uniform")
+MUTATION_TYPES = ("bit_flip", "swap")
+SURVIVOR_SELECTIONS = ("generational", "mu_plus_lambda")
+
 
 @dataclass
 class SolverConfig:
@@ -43,7 +49,10 @@ class SolverConfig:
 
     Every solver reads only the fields relevant to it; unused fields are
     ignored. All rate fields (crossover_rate, mutation_rate, repair_rate) must
-    be in [0.0, 1.0] when provided. Weights must be non-negative.
+    be in [0.0, 1.0] when provided. Weights must be non-negative. The operator
+    names (parent_selection, crossover_type, mutation_type, survivor_selection)
+    must come from the tuples above and ``elite_count`` must be an int >= 0
+    (the GA clamps it to ``population_size - 1``).
     """
 
     time_limit: float
@@ -58,6 +67,14 @@ class SolverConfig:
     repair_rate: Optional[float] = None
 
     max_nodes: Optional[int] = None
+
+    # GA / MA operator options. The defaults reproduce the original behaviour
+    # exactly (same PRNG stream), so existing code never needs to set them.
+    parent_selection: str = "tournament"
+    crossover_type: str = "two_point"
+    mutation_type: str = "bit_flip"
+    survivor_selection: str = "generational"
+    elite_count: int = 1
 
     def __post_init__(self) -> None:
         if (
@@ -93,6 +110,24 @@ class SolverConfig:
                 raise ValueError(
                     f"weights must all be finite non-negative numbers, got {w!r}"
                 )
+        for _name, _val, _allowed in (
+            ("parent_selection", self.parent_selection, PARENT_SELECTIONS),
+            ("crossover_type", self.crossover_type, CROSSOVER_TYPES),
+            ("mutation_type", self.mutation_type, MUTATION_TYPES),
+            ("survivor_selection", self.survivor_selection, SURVIVOR_SELECTIONS),
+        ):
+            if not isinstance(_val, str) or _val not in _allowed:
+                raise ValueError(
+                    f"{_name} must be one of {list(_allowed)}, got {_val!r}"
+                )
+        if (
+            isinstance(self.elite_count, bool)
+            or not isinstance(self.elite_count, int)
+            or self.elite_count < 0
+        ):
+            raise ValueError(
+                f"elite_count must be an integer >= 0, got {self.elite_count!r}"
+            )
         for _name, _val in (
             ("crossover_rate", self.crossover_rate),
             ("mutation_rate", self.mutation_rate),

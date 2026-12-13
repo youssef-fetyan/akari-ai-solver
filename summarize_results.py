@@ -18,6 +18,16 @@ Usage (run from the project root):
         both convergence curves. Options: --seed (default 0), --time-limit
         (default 10). Needs matplotlib.
 
+    python summarize_results.py --performance
+        Runs GA and MA on the first few puzzles of each size (default 7x7,
+        10x10, 14x14; 3 puzzles x 3 seeds each) and saves TWO figures, one per
+        algorithm, with one panel per size: best weighted error per generation
+        (each run, mean over runs, best run).
+          results/ga_performance_across_generations.png
+          results/ma_performance_across_generations.png
+        Options: --sizes, --puzzles-per-size, --runs, --puzzles-dir,
+        --time-limit (default 10), --seed. Needs matplotlib.
+
 Notes on reading the table:
     * "Success" counts runs with the right verdict: SOLVED (validated) when the
       puzzle is expected to be solvable, PROVEN_UNSOLVABLE when it is expected
@@ -276,6 +286,148 @@ def plot_overlay(puzzle_path: Path, seed: int, time_limit: float, out_dir: Path)
     return path
 
 
+def _carry_forward(histories: list[list[float]]) -> list[list[float]]:
+    """Pad every history to the longest one by repeating its final value.
+
+    A run that stopped early (solved, or out of time) keeps its final best
+    error from then on, which is what "best so far" means.
+    """
+    longest = max(len(h) for h in histories)
+    return [h + [h[-1]] * (longest - len(h)) for h in histories]
+
+
+def collect_performance(
+    algorithm: str,
+    puzzles: list,
+    seeds: Sequence[int],
+    time_limit: float,
+) -> list:
+    """Run ``algorithm`` on every (puzzle, seed) with history recording."""
+    from benchmark import run_one
+    from solver_types import SolverConfig
+
+    results = []
+    for puzzle in puzzles:
+        for seed in seeds:
+            config = SolverConfig(time_limit=time_limit, seed=seed, record_history=True)
+            results.append(run_one(puzzle, algorithm, config))
+    return results
+
+
+def plot_performance_across_generations(
+    algorithm: str,
+    results_by_size: dict[str, list],
+    puzzles_per_size: int,
+    out_dir: Path,
+    dpi: int = 300,
+) -> Path:
+    """One figure for ``algorithm``: one panel per puzzle size.
+
+    Each panel shows the best-so-far weighted error per generation for every
+    run (thin lines), its mean over the runs of that size, and the best run
+    (lowest error at each generation). Generation 1 is the initial population.
+    """
+    try:
+        from matplotlib.figure import Figure
+        from matplotlib.lines import Line2D
+        from matplotlib.ticker import MaxNLocator
+    except ImportError:
+        raise SystemExit(
+            "The performance plots need matplotlib. Install it with "
+            "'pip install matplotlib'."
+        ) from None
+
+    sizes = list(results_by_size)
+    figure = Figure(figsize=(5.4 * len(sizes), 5.2), layout="constrained")
+    axes = figure.subplots(1, len(sizes), squeeze=False)[0]
+    colour = {"GA": "#1f77b4", "MA": "#d95f02"}.get(algorithm, "#1f77b4")
+
+    for axis, size in zip(axes, sizes):
+        results = results_by_size[size]
+        histories = _carry_forward([list(r.history) for r in results])
+        generations = list(range(1, len(histories[0]) + 1))
+        mean = [statistics.fmean(col) for col in zip(*histories)]
+        best = [min(col) for col in zip(*histories)]
+        solved = sum(r.status == "SOLVED" and r.validated is True for r in results)
+        for history in histories:
+            axis.plot(generations, history, color=colour, alpha=0.18, linewidth=1.0)
+        marker = "o" if len(generations) <= 15 else None
+        axis.plot(generations, mean, color=colour, linewidth=2.4, marker=marker)
+        axis.plot(generations, best, color="black", linewidth=1.6, linestyle="--",
+                  marker=marker, markersize=4)
+        if len(generations) >= 50:
+            axis.set_xscale("log")
+            axis.set_xlabel("Generation (log scale; 1 = initial population)")
+        else:
+            axis.set_xlabel("Generation (1 = initial population)")
+            axis.xaxis.set_major_locator(MaxNLocator(integer=True))
+        axis.set_ylabel("Best weighted error so far")
+        axis.set_ylim(bottom=-0.05 * max(max(h) for h in histories))
+        longest = max(r.generations for r in results)
+        axis.set_title(
+            f"{size}  ({len(results)} runs, {solved} solved,\n"
+            f"max {longest} generation{'s' if longest != 1 else ''})",
+            fontsize=11,
+        )
+        axis.grid(True, alpha=0.3)
+
+    figure.legend(
+        handles=[
+            Line2D([], [], color=colour, alpha=0.4, linewidth=1.0, label="Individual run"),
+            Line2D([], [], color=colour, linewidth=2.4, label="Mean over runs"),
+            Line2D([], [], color="black", linewidth=1.6, linestyle="--",
+                   label="Best run"),
+        ],
+        loc="outside lower center", ncol=3, frameon=False,
+    )
+    figure.suptitle(
+        f"{algorithm}: weighted error across generations "
+        f"({puzzles_per_size} puzzles per size; finished runs keep their final value)",
+        fontsize=13,
+    )
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{algorithm.lower()}_performance_across_generations.png"
+    figure.savefig(path, dpi=dpi)
+    return path
+
+
+def plot_performance(
+    puzzles_dir: Path,
+    sizes: Sequence[str],
+    puzzles_per_size: int,
+    runs: int,
+    seed: int,
+    time_limit: float,
+    out_dir: Path,
+) -> list[Path]:
+    """Run GA and MA on the same puzzles/seeds and save one figure for each."""
+    from puzzle_engine import load_puzzle
+
+    puzzles_by_size = {}
+    for size in sizes:
+        folder = puzzles_dir / size
+        paths = sorted(folder.glob("*.txt"))[:puzzles_per_size]
+        if not paths:
+            raise SystemExit(f"No .txt puzzles in {folder}")
+        puzzles_by_size[size] = [load_puzzle(path) for path in paths]
+
+    seeds = range(seed, seed + runs)
+    saved = []
+    for algorithm in ("GA", "MA"):
+        results_by_size = {
+            size: collect_performance(algorithm, puzzles, seeds, time_limit)
+            for size, puzzles in puzzles_by_size.items()
+        }
+        for size, results in results_by_size.items():
+            solved = sum(r.status == "SOLVED" and r.validated is True for r in results)
+            print(f"{algorithm} {size}: {solved}/{len(results)} solved")
+        saved.append(plot_performance_across_generations(
+            algorithm, results_by_size, puzzles_per_size, out_dir,
+        ))
+    return saved
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Summarise a benchmark CSV, or draw a GA vs MA convergence chart."
@@ -287,14 +439,35 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--overlay", type=Path, default=None, metavar="PUZZLE",
                         help="Puzzle file: run GA and MA on it and plot both curves.")
     parser.add_argument("--seed", type=int, default=0,
-                        help="Seed for --overlay (default 0).")
+                        help="Seed for --overlay / first seed for --performance (default 0).")
     parser.add_argument("--time-limit", type=float, default=10.0,
-                        help="Time limit in seconds for --overlay (default 10).")
+                        help="Time limit in seconds per run for --overlay / --performance (default 10).")
+    parser.add_argument("--performance", action="store_true",
+                        help="Run GA and MA on several puzzles per size and save the "
+                             "two performance-across-generations figures.")
+    parser.add_argument("--puzzles-dir", type=Path, default=Path("puzzles"),
+                        help="Folder containing the size sub-folders (default puzzles).")
+    parser.add_argument("--sizes", nargs="+", default=["7x7", "10x10", "14x14"],
+                        help="Size sub-folders to plot, one panel each.")
+    parser.add_argument("--puzzles-per-size", type=int, default=3,
+                        help="First N puzzles of each size folder (default 3).")
+    parser.add_argument("--runs", type=int, default=3,
+                        help="Seeds per puzzle for --performance (default 3).")
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.performance:
+        if not math.isfinite(args.time_limit) or args.time_limit <= 0:
+            raise SystemExit("--time-limit must be a finite number greater than zero")
+        if args.puzzles_per_size < 1 or args.runs < 1:
+            raise SystemExit("--puzzles-per-size and --runs must be at least 1")
+        for path in plot_performance(args.puzzles_dir, args.sizes, args.puzzles_per_size,
+                                     args.runs, args.seed, args.time_limit, args.out_dir):
+            print(f"Chart saved to: {path}")
+        return 0
 
     if args.overlay is not None:
         if not math.isfinite(args.time_limit) or args.time_limit <= 0:

@@ -31,10 +31,15 @@ evaluation always go through ``puzzle_engine.genes_to_placement`` and
 Algorithm (generational GA with elitism)
 ----------------------------------------
 1. Random initial population (each individual draws its own bulb density).
-2. Each generation: keep ``ELITE_COUNT`` best individuals unchanged, then fill
-   the rest with offspring: two tournament-selected parents -> two-point
-   crossover (with probability ``crossover_rate``, otherwise a copy of parent
-   1) -> per-gene bit-flip mutation (``mutation_rate``).
+2. Each generation: keep ``elite_count`` best individuals unchanged (default
+   1), then fill the rest with offspring: two selected parents (default:
+   3-way tournament; also roulette, linear rank) -> crossover with
+   probability ``crossover_rate`` (default two-point; also single-point,
+   uniform; otherwise a copy of parent 1) -> mutation at ``mutation_rate``
+   (default per-gene bit flip; also bulb-count-preserving swap).
+   With ``survivor_selection="mu_plus_lambda"`` the full population is
+   regenerated and the best ``population_size`` of parents + offspring survive.
+   All options default to the original behaviour (identical PRNG stream).
 3. Optional repair hook (memetic algorithm), see ``run_ga``.
 4. Stop on: valid solution (SOLVED), time limit (TIMEOUT), or
    ``max_generations`` completed without a solution (NOT_FOUND).
@@ -44,6 +49,7 @@ The GA never returns PROVEN_UNSOLVABLE.
 
 from __future__ import annotations
 
+import bisect
 import random
 import time
 from typing import Callable, Optional, Sequence
@@ -56,7 +62,17 @@ from puzzle_engine import (
     evaluate,
     genes_to_placement,
 )
-from solver_types import NOT_FOUND, SOLVED, TIMEOUT, SolverConfig, SolverResult
+from solver_types import (
+    CROSSOVER_TYPES,
+    MUTATION_TYPES,
+    NOT_FOUND,
+    PARENT_SELECTIONS,
+    SOLVED,
+    SURVIVOR_SELECTIONS,
+    TIMEOUT,
+    SolverConfig,
+    SolverResult,
+)
 
 _ENGINE_EVALUATE = evaluate
 _ENGINE_GENES_TO_PLACEMENT = genes_to_placement
@@ -66,7 +82,7 @@ DEFAULT_CROSSOVER_RATE = 0.8
 DEFAULT_REPAIR_RATE = 1.0
 
 TOURNAMENT_SIZE = 3
-ELITE_COUNT = 1
+ELITE_COUNT = 1  # default of ``SolverConfig.elite_count``
 INITIAL_DENSITY_RANGE = (0.05, 0.35)
 
 STAGNATION_BOOST_AFTER = 20
@@ -152,6 +168,55 @@ def _select_parent_pair(
     return idx_a, idx_b
 
 
+class _WeightedPairSelector:
+    """Fitness-proportional pair selection over a fixed generation.
+
+    ``weights[k]`` is the selection weight of individual ``members[k]``.
+    Used by roulette (weights ``1 / (1 + weighted_error)``) and by linear rank
+    selection (best individual gets weight ``n``, worst gets 1).
+    """
+
+    def __init__(self, members: Sequence[int], weights: Sequence[float]) -> None:
+        self._members = members
+        self._cumulative: list[float] = []
+        total = 0.0
+        for w in weights:
+            total += w
+            self._cumulative.append(total)
+        self._total = total
+
+    def _draw(self, rng: random.Random) -> int:
+        pos = bisect.bisect_right(self._cumulative, rng.random() * self._total)
+        return self._members[min(pos, len(self._members) - 1)]
+
+    def pair(self, rng: random.Random) -> tuple[int, int]:
+        """Two parent indices; avoids self-pairing whenever n > 1."""
+        idx_a = self._draw(rng)
+        idx_b = self._draw(rng)
+        n = len(self._members)
+        if n > 1 and idx_b == idx_a:
+            for _ in range(3):
+                idx_b = self._draw(rng)
+                if idx_b != idx_a:
+                    break
+            if idx_b == idx_a:
+                idx_b = (idx_a + 1 + rng.randrange(n - 1)) % n
+        return idx_a, idx_b
+
+
+def _roulette_selector(errors: Sequence[float]) -> _WeightedPairSelector:
+    """Roulette wheel with weights ``1 / (1 + weighted_error)``."""
+    return _WeightedPairSelector(
+        range(len(errors)), [1.0 / (1.0 + e) for e in errors]
+    )
+
+
+def _rank_selector(order: Sequence[int]) -> _WeightedPairSelector:
+    """Linear rank selection; ``order`` lists indices from best to worst."""
+    n = len(order)
+    return _WeightedPairSelector(order, [float(n - k) for k in range(n)])
+
+
 def _two_point_crossover(
     parent_a: Sequence[int], parent_b: Sequence[int], rng: random.Random
 ) -> list[int]:
@@ -176,6 +241,46 @@ def _two_point_crossover(
     return list(parent_a[:cut_1]) + list(parent_b[cut_1:cut_2]) + list(parent_a[cut_2:])
 
 
+def _single_point_crossover(
+    parent_a: Sequence[int], parent_b: Sequence[int], rng: random.Random
+) -> list[int]:
+    """One child: parent_a before a random cut, parent_b after it.
+
+    For ``n >= 2`` the cut is in ``[1, n - 1]`` so both parents contribute.
+    Always returns a new list.
+    """
+    n = len(parent_a)
+    if n < 2:
+        return list(parent_a)
+    cut = rng.randrange(1, n)
+    return list(parent_a[:cut]) + list(parent_b[cut:])
+
+
+def _uniform_crossover(
+    parent_a: Sequence[int], parent_b: Sequence[int], rng: random.Random
+) -> list[int]:
+    """One child: each gene comes from either parent with probability 1/2."""
+    return [
+        a if rng.random() < 0.5 else b for a, b in zip(parent_a, parent_b)
+    ]
+
+
+def _crossover(
+    kind: str,
+    parent_a: Sequence[int],
+    parent_b: Sequence[int],
+    rng: random.Random,
+) -> list[int]:
+    """Dispatch on ``SolverConfig.crossover_type``."""
+    if kind == "two_point":
+        return _two_point_crossover(parent_a, parent_b, rng)
+    if kind == "single_point":
+        return _single_point_crossover(parent_a, parent_b, rng)
+    if kind == "uniform":
+        return _uniform_crossover(parent_a, parent_b, rng)
+    raise ValueError(f"Unknown crossover_type {kind!r}")
+
+
 def _mutate(genes: list[int], rate: float, rng: random.Random) -> None:
     """Flip each gene independently with probability ``rate`` (in place).
 
@@ -184,6 +289,48 @@ def _mutate(genes: list[int], rate: float, rng: random.Random) -> None:
     for i in range(len(genes)):
         if rng.random() < rate:
             genes[i] = 1 - genes[i]
+
+
+def _swap_mutate(genes: list[int], rate: float, rng: random.Random) -> None:
+    """Bulb-count-preserving mutation (in place).
+
+    Each gene is a mutation "event" with probability ``rate`` (so the expected
+    number of events matches bit-flip mutation). Every event swaps a random 1
+    gene with a random 0 gene. If the individual is all-0 or all-1 no swap is
+    possible, so each event instead flips one random gene (the only move that
+    keeps such an individual moving).
+    """
+    events = 0
+    for _ in range(len(genes)):
+        if rng.random() < rate:
+            events += 1
+    if events == 0:
+        return
+    ones = [i for i, g in enumerate(genes) if g]
+    zeros = [i for i, g in enumerate(genes) if not g]
+    if not ones or not zeros:
+        for _ in range(events):
+            i = rng.randrange(len(genes))
+            genes[i] = 1 - genes[i]
+        return
+    for _ in range(events):
+        p = rng.randrange(len(ones))
+        q = rng.randrange(len(zeros))
+        genes[ones[p]] = 0
+        genes[zeros[q]] = 1
+        ones[p], zeros[q] = zeros[q], ones[p]
+
+
+def _apply_mutation(
+    kind: str, genes: list[int], rate: float, rng: random.Random
+) -> None:
+    """Dispatch on ``SolverConfig.mutation_type`` (in place)."""
+    if kind == "bit_flip":
+        _mutate(genes, rate, rng)
+    elif kind == "swap":
+        _swap_mutate(genes, rate, rng)
+    else:
+        raise ValueError(f"Unknown mutation_type {kind!r}")
 
 
 def _checked_repair(repaired: Sequence[int], n_genes: int) -> list[int]:
@@ -222,8 +369,11 @@ def run_ga(
 
     Config fields used: time_limit, seed, record_history, population_size,
     crossover_rate, mutation_rate, max_generations, weights, and (only when
-    ``repair_fn`` is given) repair_rate. ``None`` fields fall back to the
-    module defaults above.
+    ``repair_fn`` is given) repair_rate, plus the operator options
+    parent_selection, crossover_type, mutation_type, survivor_selection and
+    elite_count (clamped to ``0 <= elite_count < population_size``). ``None``
+    fields fall back to the module defaults above; with all operator options at
+    their defaults the PRNG call order is exactly that of the original GA.
 
     Repair hook (Lamarckian)
     ------------------------
@@ -282,8 +432,23 @@ def run_ga(
         DEFAULT_REPAIR_RATE if config.repair_rate is None
         else config.repair_rate
     )
-    elite_count = min(ELITE_COUNT, pop_size - 1)
+    elite_count = min(config.elite_count, pop_size - 1)
     tournament_size = min(TOURNAMENT_SIZE, pop_size)
+    parent_selection = config.parent_selection
+    crossover_type = config.crossover_type
+    mutation_type = config.mutation_type
+    survivor_selection = config.survivor_selection
+    for _name, _val, _allowed in (
+        ("parent_selection", parent_selection, PARENT_SELECTIONS),
+        ("crossover_type", crossover_type, CROSSOVER_TYPES),
+        ("mutation_type", mutation_type, MUTATION_TYPES),
+        ("survivor_selection", survivor_selection, SURVIVOR_SELECTIONS),
+    ):
+        if _val not in _allowed:
+            raise ValueError(f"{_name} must be one of {list(_allowed)}, got {_val!r}")
+    if config.elite_count < 0:
+        raise ValueError(f"elite_count must be >= 0, got {config.elite_count!r}")
+    mu_plus_lambda = survivor_selection == "mu_plus_lambda"
 
     use_fast_eval = (
         evaluate is _ENGINE_EVALUATE
@@ -395,31 +560,53 @@ def run_ga(
                 record_history()
                 continue
 
-            next_population = [list(population[i]) for i in order[:elite_count]]
-            next_errors = [errors[i] for i in order[:elite_count]]
+            # (mu + lambda): all pop_size slots are offspring; the best parents
+            # survive through the merge below instead of being copied here.
+            slots_for_elites = 0 if mu_plus_lambda else elite_count
+            next_population = [list(population[i]) for i in order[:slots_for_elites]]
+            next_errors = [errors[i] for i in order[:slots_for_elites]]
 
             boosting = mutation_rate > 0.0 and stagnant_gens >= STAGNATION_BOOST_AFTER
             boosted_rate = min(0.25, mutation_rate * 2.5) if boosting else mutation_rate
 
+            if parent_selection == "roulette":
+                selector = _roulette_selector(errors)
+            elif parent_selection == "rank":
+                selector = _rank_selector(order)
+            else:
+                selector = None
+
             while len(next_population) < pop_size:
-                idx_a, idx_b = _select_parent_pair(errors, tournament_size, rng)
+                if selector is None:
+                    idx_a, idx_b = _select_parent_pair(errors, tournament_size, rng)
+                else:
+                    idx_a, idx_b = selector.pair(rng)
                 parent_a = population[idx_a]
                 parent_b = population[idx_b]
 
                 if rng.random() < crossover_rate:
-                    child_a = _two_point_crossover(parent_a, parent_b, rng)
+                    child_a = _crossover(crossover_type, parent_a, parent_b, rng)
                 else:
                     child_a = list(parent_a)
-                _mutate(child_a, mutation_rate, rng)
+                _apply_mutation(mutation_type, child_a, mutation_rate, rng)
                 process_offspring(child_a)
 
                 if len(next_population) < pop_size:
                     if rng.random() < crossover_rate:
-                        child_b = _two_point_crossover(parent_b, parent_a, rng)
+                        child_b = _crossover(crossover_type, parent_b, parent_a, rng)
                     else:
                         child_b = list(parent_b)
-                    _mutate(child_b, boosted_rate, rng)
+                    _apply_mutation(mutation_type, child_b, boosted_rate, rng)
                     process_offspring(child_b)
+
+            if mu_plus_lambda:
+                merged = population + next_population
+                merged_errors = errors + next_errors
+                keep = sorted(
+                    range(len(merged)), key=merged_errors.__getitem__
+                )[:pop_size]
+                next_population = [merged[i] for i in keep]
+                next_errors = [merged_errors[i] for i in keep]
 
             population, errors = next_population, next_errors
             record_history()

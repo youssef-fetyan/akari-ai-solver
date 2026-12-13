@@ -63,7 +63,7 @@ akari-project/
 ├── memetic_algorithm.py     repair rules + GA loop call
 ├── benchmark.py             ALGORITHMS, run_one, batch runner, CSV, plots
 ├── make_benchmark_puzzles.py  generates the fixed-seed puzzle set (puzzles/7x7, 10x10, 14x14)
-├── summarize_results.py     summary tables from a benchmark CSV, GA vs MA convergence chart
+├── summarize_results.py     summary tables from a benchmark CSV, GA vs MA convergence chart, separate GA/MA performance plots
 ├── run_experiments.py       one-factor-at-a-time parameter study for GA and MA
 ├── interface.py             Tkinter GUI (levels, Compare all, convergence chart)
 ├── docs/
@@ -144,9 +144,18 @@ python summarize_results.py --csv results/public_puzzles.csv --out-dir results/p
 python main.py --benchmark --puzzles puzzles/edge_cases --runs 1 --time-limit 2 --out results/edge_cases.csv
 python summarize_results.py --csv results/edge_cases.csv --out-dir results/edge
 
-# Parameter study (population, mutation, crossover, weights for GA; repair rate for MA)
-python run_experiments.py --only population mutation crossover weights --runs 5 --time-limit 3
-python run_experiments.py --only repair --runs 5 --time-limit 3 --merge
+# Separate GA and MA performance-across-generations figures (one panel per size):
+# results/ga_performance_across_generations.png, results/ma_performance_across_generations.png
+python summarize_results.py --performance
+
+# Parameter study (OFAT) over the six Cover-Sheet factors, each for GA and MA:
+# parents' selection, crossover approach, mutation approach, population size,
+# local search (MA repair rate), survivors' selection + elitism
+python run_experiments.py --runs 5 --time-limit 3
+
+# GA/MA operator options (SolverConfig; defaults keep the original behaviour):
+#   parent_selection tournament|roulette|rank, crossover_type two_point|single_point|uniform,
+#   mutation_type bit_flip|swap, survivor_selection generational|mu_plus_lambda, elite_count >= 0
 ```
 
 The generated puzzles (`puzzles/7x7`, `10x10`, `14x14`) are solvable by construction but may have more than one solution, unlike published Akari puzzles. The `puzzles/hard/` directory adds 7 verified solvable 10×10 and 14×14 puzzles that require real backtracking branching and multi-generation memetic search (included automatically in the main benchmark, or runnable on their own via `--puzzles puzzles/hard`). The `puzzles/public/` directory provides 5 authentic, unique-solution puzzles sourced from public Akari collections (`puzzle-light-up.com`, Wikipedia, and `janko.at/Raetsel/Akari`, documented with exact citations in `puzzles/public/SOURCES.md`; included in the default benchmark or runnable standalone via `--puzzles puzzles/public`). Success rates depend on the time limit, so always report the limit next to them.

@@ -6,15 +6,23 @@ Purpose:
     stay at their defaults) and measure how GA / MA behave on the same puzzles
     with the same seeds.
 
-Experiments (name -> what changes):
-    population  GA population size: 20, 50, 100 (default), 200, 400
-    mutation    GA mutation rate as a multiple of 1/genes: 0.5x, 1x (default), 2x, 5x
-    crossover   GA crossover rate: 0.0, 0.4, 0.8 (default), 1.0
-    weights     GA fitness weights (unlit, conflicts, deviation):
-                (1,1,1) default, (3,1,1), (1,3,1), (1,1,3)
-    repair      MA repair rate: 0.0, 0.1, 0.25, 0.5, 1.0 (default).
-                0.0 means the MA never repairs, i.e. it behaves like the plain GA.
-
+Experiments (name -> what changes). Factors 1-6 are the Cover-Sheet factors;
+each is run for GA and for MA (the *_ma experiments), all other settings at
+their defaults:
+    1 parents / parents_ma              tournament (default), roulette, rank
+    2 crossover_type / crossover_type_ma  two_point (default), single_point, uniform
+    3 mutation_type / mutation_type_ma  bit_flip (default), swap
+    4 population / population_ma        20, 50, 100 (default), 200, 400
+    5 repair                            MA repair rate (local search): 0.0, 0.1,
+                                        0.25, 0.5, 1.0 (default). 0.0 means the
+                                        MA never repairs, i.e. it is the plain GA.
+    6 survivors / survivors_ma          generational with elite_count 0, 1
+                                        (default), 2, and mu_plus_lambda
+Extra GA-only studies:
+    mutation    mutation rate as a multiple of 1/genes: 0.5x, 1x (default), 2x, 5x
+    crossover   crossover rate: 0.0, 0.4, 0.8 (default), 1.0
+    weights     fitness weights (unlit, conflicts, deviation): (1,1,1) default,
+                (3,1,1), (1,3,1), (1,1,3)
 Usage (run from the project root):
     python run_experiments.py
     python run_experiments.py --only repair population
@@ -64,41 +72,84 @@ def _sanitize_csv_cell(value: object) -> object:
             return "'" + value
     return value
 
+def _by_algorithm(algorithm: str, title: str, settings: list) -> tuple:
+    return (algorithm, f"{title} ({algorithm})", settings)
+
+
+_POPULATION = [
+    ("20", {"population_size": 20}),
+    ("50", {"population_size": 50}),
+    ("100 (default)", {}),
+    ("200", {"population_size": 200}),
+    ("400", {"population_size": 400}),
+]
+_PARENTS = [
+    ("tournament (default)", {}),
+    ("roulette", {"parent_selection": "roulette"}),
+    ("rank", {"parent_selection": "rank"}),
+]
+_CROSSOVER_TYPE = [
+    ("two_point (default)", {}),
+    ("single_point", {"crossover_type": "single_point"}),
+    ("uniform", {"crossover_type": "uniform"}),
+]
+_MUTATION_TYPE = [
+    ("bit_flip (default)", {}),
+    ("swap", {"mutation_type": "swap"}),
+]
+_SURVIVORS = [
+    ("generational, elite 0", {"elite_count": 0}),
+    ("generational, elite 1 (default)", {}),
+    ("generational, elite 2", {"elite_count": 2}),
+    ("mu_plus_lambda", {"survivor_selection": "mu_plus_lambda"}),
+]
+
+# Experiments are grouped by the six Cover-Sheet factors (1-6), each run for
+# both GA and MA, followed by extra GA-only studies (rates and weights).
 EXPERIMENTS: dict[str, tuple[str, str, list[tuple[str, dict]]]] = {
-    "population": ("GA", "GA population size", [
-        ("20", {"population_size": 20}),
-        ("50", {"population_size": 50}),
-        ("100 (default)", {}),
-        ("200", {"population_size": 200}),
-        ("400", {"population_size": 400}),
-    ]),
-    "mutation": ("GA", "GA mutation rate (multiple of 1/genes)", [
-        ("0.5x", {"mutation_factor": 0.5}),
-        ("1x (default)", {}),
-        ("2x", {"mutation_factor": 2.0}),
-        ("5x", {"mutation_factor": 5.0}),
-    ]),
-    "crossover": ("GA", "GA crossover rate", [
-        ("0.0", {"crossover_rate": 0.0}),
-        ("0.4", {"crossover_rate": 0.4}),
-        ("0.8 (default)", {}),
-        ("1.0", {"crossover_rate": 1.0}),
-    ]),
-    "weights": ("GA", "GA fitness weights (unlit, conflicts, deviation)", [
-        ("(1,1,1) (default)", {}),
-        ("(3,1,1)", {"weights": (3, 1, 1)}),
-        ("(1,3,1)", {"weights": (1, 3, 1)}),
-        ("(1,1,3)", {"weights": (1, 1, 3)}),
-    ]),
-    "repair": ("MA", "MA repair rate", [
+    # Factor 1: parents' selection approaches
+    "parents": _by_algorithm("GA", "Factor 1: parents' selection", _PARENTS),
+    "parents_ma": _by_algorithm("MA", "Factor 1: parents' selection", _PARENTS),
+    # Factor 2: crossover approaches
+    "crossover_type": _by_algorithm("GA", "Factor 2: crossover approach", _CROSSOVER_TYPE),
+    "crossover_type_ma": _by_algorithm("MA", "Factor 2: crossover approach", _CROSSOVER_TYPE),
+    # Factor 3: mutation approaches
+    "mutation_type": _by_algorithm("GA", "Factor 3: mutation approach", _MUTATION_TYPE),
+    "mutation_type_ma": _by_algorithm("MA", "Factor 3: mutation approach", _MUTATION_TYPE),
+    # Factor 4: population size
+    "population": _by_algorithm("GA", "Factor 4: population size", _POPULATION),
+    "population_ma": _by_algorithm("MA", "Factor 4: population size", _POPULATION),
+    # Factor 5: local search (MA repair rate; 0.0 = no local search = plain GA)
+    "repair": ("MA", "Factor 5: local search, MA repair rate", [
         ("0.0 (plain GA)", {"repair_rate": 0.0}),
         ("0.1", {"repair_rate": 0.1}),
         ("0.25", {"repair_rate": 0.25}),
         ("0.5", {"repair_rate": 0.5}),
         ("1.0 (default)", {}),
     ]),
+    # Factor 6: survivors' selection and elitism
+    "survivors": _by_algorithm("GA", "Factor 6: survivors' selection and elitism", _SURVIVORS),
+    "survivors_ma": _by_algorithm("MA", "Factor 6: survivors' selection and elitism", _SURVIVORS),
+    # Additional GA-only studies
+    "mutation": ("GA", "Extra: GA mutation rate (multiple of 1/genes)", [
+        ("0.5x", {"mutation_factor": 0.5}),
+        ("1x (default)", {}),
+        ("2x", {"mutation_factor": 2.0}),
+        ("5x", {"mutation_factor": 5.0}),
+    ]),
+    "crossover": ("GA", "Extra: GA crossover rate", [
+        ("0.0", {"crossover_rate": 0.0}),
+        ("0.4", {"crossover_rate": 0.4}),
+        ("0.8 (default)", {}),
+        ("1.0", {"crossover_rate": 1.0}),
+    ]),
+    "weights": ("GA", "Extra: GA fitness weights (unlit, conflicts, deviation)", [
+        ("(1,1,1) (default)", {}),
+        ("(3,1,1)", {"weights": (3, 1, 1)}),
+        ("(1,3,1)", {"weights": (1, 3, 1)}),
+        ("(1,1,3)", {"weights": (1, 1, 3)}),
+    ]),
 }
-
 TABLE_COLUMNS = [
     "Value", "Runs", "Solved", "Success",
     "Median evals (solved)", "Mean time (s)", "Mean violations left (unsolved)",
