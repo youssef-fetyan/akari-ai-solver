@@ -19,6 +19,6 @@ This directory contains 5 authentic, publicly available Akari (Light Up) puzzles
 - Uniqueness was confirmed by exhaustive search (`_BacktrackingSolver` enumerating up to 2 distinct valid placements without hitting the time limit): every puzzle in this set has **exactly one** valid solution.
 - Benchmark command:
   ```bash
-  python main.py --benchmark --puzzles puzzles/public --runs 3 --time-limit 10 --out results/public_puzzles.csv
-  python summarize_results.py --csv results/public_puzzles.csv --out-dir results/public
+  python -m akari --benchmark --puzzles puzzles/public --runs 3 --time-limit 10 --out results/public_puzzles.csv
+  python scripts/summarize_results.py --csv results/public_puzzles.csv --out-dir results/public
   ```
