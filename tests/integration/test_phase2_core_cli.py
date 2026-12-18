@@ -69,9 +69,6 @@ FOURTEEN_BY_FOURTEEN_01 = (
 )
 
 
-# ---------------------------------------------------------------------------
-# 1. Fast gene evaluator & puzzle_engine parser validation
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -92,7 +89,6 @@ def test_fast_gene_evaluator_matches_engine_evaluate(puzzle_kind):
     n = len(puzzle.eligible_cells)
     rng = random.Random(123)
 
-    # Edge vectors (all-0, all-1) plus 100 random vectors
     vectors = [[0] * n, [1] * n]
     for _ in range(100):
         density = rng.uniform(0.0, 1.0)
@@ -173,9 +169,6 @@ def test_parser_rejects_duplicate_header_keys(dup_header):
         parse_puzzle(dup_header)
 
 
-# ---------------------------------------------------------------------------
-# 2. SolverConfig bool & non-finite float rejection
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -211,19 +204,14 @@ def test_solver_config_rejects_bools_and_non_finite_floats(kwargs):
         SolverConfig(**kwargs)
 
 
-# ---------------------------------------------------------------------------
-# 3. Backtracking safety guards
-# ---------------------------------------------------------------------------
 
 
 def test_bt_place_bulb_shortfall_never_drifts_negative_on_overflow():
     """Placing more bulbs than a numbered cell requires must not make _shortfall < 0."""
-    # Central '1' with four orthogonal white neighbours; place two non-conflicting neighbours.
     puzzle = parse_puzzle("#.#\n.1.\n#.#")
     solver = bt._BacktrackingSolver(puzzle, SolverConfig(time_limit=5.0))
     assert solver._shortfall == 1
 
-    # (0, 1) and (2, 1) are separated by the '1' at (1, 1), so they don't see each other.
     w_top = puzzle.white_cells.index((0, 1))
     w_bot = puzzle.white_cells.index((2, 1))
 
@@ -231,15 +219,12 @@ def test_bt_place_bulb_shortfall_never_drifts_negative_on_overflow():
     assert solver._shortfall == 0
 
     mark = len(solver._trail)
-    # Second bulb overflows '1' (placed=2 > required=1): must return False and keep shortfall >= 0.
     assert solver._place_bulb(w_bot) is False
     assert solver._shortfall == 0
 
-    # Undoing the overflow bulb must keep shortfall at 0 (not wrongly increment to 1).
     solver._undo(mark)
     assert solver._shortfall == 0
 
-    # Undoing the first bulb restores shortfall to 1.
     solver._undo(0)
     assert solver._shortfall == 1
 
@@ -248,13 +233,11 @@ def test_bt_select_branch_cell_guards_against_negative_index():
     """Corrupted solver state must raise RuntimeError instead of silently returning -1."""
     puzzle = parse_puzzle(".1.")
     solver = bt._BacktrackingSolver(puzzle, SolverConfig(time_limit=5.0))
-    # Rule out both white cells artificially without updating _shortfall
     for idx in range(len(solver._cell_state)):
         solver._cell_state[idx] = bt._CellState.RULED_OUT
     with pytest.raises(RuntimeError, match="Backtracking invariant violation"):
         solver._select_branch_cell()
 
-    # Now zero shortfall while leaving an unlit cell with no undecided illuminators
     solver._shortfall = 0
     with pytest.raises(RuntimeError, match="Backtracking invariant violation"):
         solver._select_branch_cell()
@@ -262,8 +245,6 @@ def test_bt_select_branch_cell_guards_against_negative_index():
 
 def test_bt_iterative_search_avoids_recursion_error_on_deep_board():
     """Iterative DFS solves a deep-branching board even with a low Python recursion limit."""
-    # Construct 35 independent 2x2 white blocks separated by '#' walls:
-    # each block requires a branching choice, producing depth >= 35 > recursion limit slack.
     block_rows = []
     for _ in range(35):
         block_rows.append("..#..#..")
@@ -273,7 +254,6 @@ def test_bt_iterative_search_avoids_recursion_error_on_deep_board():
 
     old_limit = sys.getrecursionlimit()
     try:
-        # Low enough that a recursive _search at depth > 60 would fail with RecursionError
         sys.setrecursionlimit(max(old_limit, 1000))
         result = bt.solve_backtracking(puzzle, SolverConfig(time_limit=5.0))
         assert result.status == SOLVED
@@ -281,7 +261,6 @@ def test_bt_iterative_search_avoids_recursion_error_on_deep_board():
     finally:
         sys.setrecursionlimit(old_limit)
 
-    # Also verify under a tight recursion limit directly
     small_deep = parse_puzzle("\n".join(["..#..", "..#..", "#####"] * 15))
     old_limit = sys.getrecursionlimit()
     try:
@@ -293,9 +272,6 @@ def test_bt_iterative_search_avoids_recursion_error_on_deep_board():
         sys.setrecursionlimit(old_limit)
 
 
-# ---------------------------------------------------------------------------
-# 4. benchmark.py C5 enforcement & CSV formula sanitization
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("alg_name", ["GA", "MA", "CustomHeuristic"])
@@ -367,9 +343,6 @@ def test_benchmark_csv_sanitizes_formula_injection(monkeypatch, tmp_path, danger
         assert row["difficulty"].startswith("'")
 
 
-# ---------------------------------------------------------------------------
-# 5. main.py CLI error handling & benchmark-only flag guard
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -411,9 +384,6 @@ def test_main_rejects_benchmark_flags_without_benchmark(argv, capsys):
     assert "--benchmark" in err
 
 
-# ---------------------------------------------------------------------------
-# 6. summarize_results.py fixes
-# ---------------------------------------------------------------------------
 
 
 def _bench_row(**overrides):
@@ -489,23 +459,20 @@ def test_summarize_unknown_expected_and_solver_error_handling():
     summary = summarize_results.summarize(rows)
     by_expected = {r["expected"]: r for r in summary}
 
-    # Unknown expected must NOT be treated as solvable
     assert by_expected["unknown"]["success"] is None
     assert by_expected["unknown"]["solved"] == 1
 
-    # SOLVER_ERROR must be counted in errors and excluded from mean_time / unsolved error
     solv = by_expected["solvable"]
     assert solv["runs"] == 3
     assert solv["solved"] == 1
     assert solv["timeout"] == 1
     assert solv["errors"] == 1
     assert solv["success"] == pytest.approx(1 / 3)
-    assert solv["mean_time"] == pytest.approx(0.60)  # excludes the 99.0s crash
+    assert solv["mean_time"] == pytest.approx(0.60)
     assert solv["mean_error_unsolved"] == pytest.approx(3.0)
 
 
 def test_summarize_print_table_empty_and_numeric_csv(tmp_path, capsys):
-    # Must not raise TypeError on empty summary
     summarize_results.print_table([])
     out = capsys.readouterr().out
     assert "Size" in out and "Errors" in out
@@ -542,22 +509,17 @@ def test_summarize_print_table_empty_and_numeric_csv(tmp_path, capsys):
     solv_csv = next(r for r in csv_rows if r["Expected"] == "solvable")
     unk_csv = next(r for r in csv_rows if r["Expected"] == "unknown")
 
-    # Machine-readable numeric CSV (no "%", no "-", no forced scientific formatting)
     assert float(solv_csv["Success"]) == pytest.approx(1.0)
     assert float(solv_csv["Median evals"]) == pytest.approx(185000.0)
     assert solv_csv["Mean final error (unsolved)"] == ""
     assert unk_csv["Success"] == ""
     assert float(unk_csv["Mean final error (unsolved)"]) == pytest.approx(4.0)
 
-    # Human-formatted Markdown keeps "%" and "-"
     md_text = md_path.read_text(encoding="utf-8")
     assert "100%" in md_text
     assert "| - |" in md_text
 
 
-# ---------------------------------------------------------------------------
-# 7. run_experiments.py fixes
-# ---------------------------------------------------------------------------
 
 
 def test_run_experiments_summarise_empty_and_cells():
@@ -593,7 +555,6 @@ def test_run_experiments_atomic_raw_runs_and_merge_note(monkeypatch, tmp_path):
     )
     out_dir = tmp_path / "exp_out"
 
-    # First run: crossover only
     rc1 = run_experiments.main([
         "--only", "crossover",
         "--puzzles", str(tmp_path / "puzzles"),
@@ -606,7 +567,6 @@ def test_run_experiments_atomic_raw_runs_and_merge_note(monkeypatch, tmp_path):
     raw_path = out_dir / "raw_runs.csv"
     original_raw = raw_path.read_text(encoding="utf-8")
 
-    # Simulate an error mid-run during --merge: original raw_runs.csv must remain intact!
     def boom(*args, **kwargs):
         raise RuntimeError("simulated interruption")
 
@@ -624,7 +584,6 @@ def test_run_experiments_atomic_raw_runs_and_merge_note(monkeypatch, tmp_path):
     assert raw_path.read_text(encoding="utf-8") == original_raw
     assert not list(out_dir.glob("raw_runs.*.tmp"))
 
-    # Now restore run_setting and complete a real --merge run with different seed
     monkeypatch.undo()
     rc2 = run_experiments.main([
         "--only", "weights",

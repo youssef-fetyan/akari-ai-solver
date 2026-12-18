@@ -82,7 +82,7 @@ DEFAULT_CROSSOVER_RATE = 0.8
 DEFAULT_REPAIR_RATE = 1.0
 
 TOURNAMENT_SIZE = 3
-ELITE_COUNT = 1  # default of ``SolverConfig.elite_count``
+ELITE_COUNT = 1
 INITIAL_DENSITY_RANGE = (0.05, 0.35)
 
 STAGNATION_BOOST_AFTER = 20
@@ -549,8 +549,6 @@ def run_ga(
                 and stagnant_gens >= restart_after
             )
             if restarting:
-                # Flush the trapped basin while keeping global best_genes/best_key
-                # intact and preserving exact per-generation evaluation counts.
                 next_population = [list(population[i]) for i in order[-elite_count:]] if elite_count else []
                 next_errors = [errors[i] for i in order[-elite_count:]] if elite_count else []
                 active_errors = next_errors
@@ -572,8 +570,6 @@ def run_ga(
                 record_history(errors)
                 continue
 
-            # (mu + lambda): all pop_size slots are offspring; the best parents
-            # survive through the merge below instead of being copied here.
             slots_for_elites = 0 if mu_plus_lambda else elite_count
             next_population = [list(population[i]) for i in order[:slots_for_elites]]
             next_errors = [errors[i] for i in order[:slots_for_elites]]

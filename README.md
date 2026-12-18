@@ -180,7 +180,7 @@ python scripts/run_experiments.py --runs 5 --time-limit 3
 # GA/MA operator options (SolverConfig; defaults keep the original behaviour):
 #   parent_selection tournament|roulette|rank, crossover_type two_point|single_point|uniform,
 #   mutation_type bit_flip|swap, survivor_selection generational|mu_plus_lambda, elite_count >= 0
-```
+  ```
 
 The generated puzzles (`puzzles/generated/7x7`, `10x10`, `14x14`) are solvable by construction but may have more than one solution, unlike published Akari puzzles. The `puzzles/hard/` directory adds 7 verified solvable 10×10 and 14×14 puzzles that require real backtracking branching and multi-generation memetic search (included automatically in the main benchmark, or runnable on their own via `--puzzles puzzles/hard`). The `puzzles/public/` directory provides 5 authentic, unique-solution puzzles sourced from public Akari collections (`puzzle-light-up.com`, Wikipedia, and `janko.at/Raetsel/Akari`, documented with exact citations in `puzzles/public/SOURCES.md`; included in the default benchmark or runnable standalone via `--puzzles puzzles/public`). Success rates depend on the time limit, so always report the limit next to them.
 

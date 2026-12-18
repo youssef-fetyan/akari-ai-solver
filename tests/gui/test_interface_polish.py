@@ -123,21 +123,18 @@ def test_canvas_hover_highlight_only_on_white_or_editable_cells(polished_app):
     assert polished_app._geom is not None
     left, top, size = polished_app._geom
 
-    # White cell (0, 0) highlights in normal mode
     polished_app._on_canvas_motion(
         SimpleNamespace(x=left + size // 2, y=top + size // 2)
     )
     assert polished_app._hover_cell == (0, 0)
     assert polished_app.canvas.find_withtag("hover_highlight")
 
-    # Numbered black cell (0, 3) does NOT highlight in normal mode
     polished_app._on_canvas_motion(
         SimpleNamespace(x=left + 3 * size + size // 2, y=top + size // 2)
     )
     assert polished_app._hover_cell is None
     assert not polished_app.canvas.find_withtag("hover_highlight")
 
-    # In edit mode, black cell (0, 3) DOES highlight
     polished_app.edit_var.set(True)
     polished_app._on_canvas_motion(
         SimpleNamespace(x=left + 3 * size + size // 2, y=top + size // 2)
@@ -145,7 +142,6 @@ def test_canvas_hover_highlight_only_on_white_or_editable_cells(polished_app):
     assert polished_app._hover_cell == (0, 3)
     assert polished_app.canvas.find_withtag("hover_highlight")
 
-    # Leaving canvas clears highlight
     polished_app._on_canvas_leave()
     assert polished_app._hover_cell is None
     assert not polished_app.canvas.find_withtag("hover_highlight")

@@ -496,8 +496,6 @@ def _make_gene_evaluator(
     num_specs_list: list[tuple[int, tuple[int, ...]]] = []
     for nc in puzzle.numbered_cells:
         if nc.number == 0:
-            # Eligible cells exclude all white neighbours of '0' cells, so
-            # actual adjacent bulbs is always 0 -> deviation is always 0.
             continue
         adj_indices = tuple(
             elig_idx[adj] for adj in nc.adjacent_whites if adj in elig_idx
