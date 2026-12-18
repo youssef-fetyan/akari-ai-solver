@@ -104,22 +104,15 @@ _SURVIVORS = [
     ("mu_plus_lambda", {"survivor_selection": "mu_plus_lambda"}),
 ]
 
-# Experiments are grouped by the six Cover-Sheet factors (1-6), each run for
-# both GA and MA, followed by extra GA-only studies (rates and weights).
 EXPERIMENTS: dict[str, tuple[str, str, list[tuple[str, dict]]]] = {
-    # Factor 1: parents' selection approaches
     "parents": _by_algorithm("GA", "Factor 1: parents' selection", _PARENTS),
     "parents_ma": _by_algorithm("MA", "Factor 1: parents' selection", _PARENTS),
-    # Factor 2: crossover approaches
     "crossover_type": _by_algorithm("GA", "Factor 2: crossover approach", _CROSSOVER_TYPE),
     "crossover_type_ma": _by_algorithm("MA", "Factor 2: crossover approach", _CROSSOVER_TYPE),
-    # Factor 3: mutation approaches
     "mutation_type": _by_algorithm("GA", "Factor 3: mutation approach", _MUTATION_TYPE),
     "mutation_type_ma": _by_algorithm("MA", "Factor 3: mutation approach", _MUTATION_TYPE),
-    # Factor 4: population size
     "population": _by_algorithm("GA", "Factor 4: population size", _POPULATION),
     "population_ma": _by_algorithm("MA", "Factor 4: population size", _POPULATION),
-    # Factor 5: local search (MA repair rate; 0.0 = no local search = plain GA)
     "repair": ("MA", "Factor 5: local search, MA repair rate", [
         ("0.0 (plain GA)", {"repair_rate": 0.0}),
         ("0.1", {"repair_rate": 0.1}),
@@ -127,10 +120,8 @@ EXPERIMENTS: dict[str, tuple[str, str, list[tuple[str, dict]]]] = {
         ("0.5", {"repair_rate": 0.5}),
         ("1.0 (default)", {}),
     ]),
-    # Factor 6: survivors' selection and elitism
     "survivors": _by_algorithm("GA", "Factor 6: survivors' selection and elitism", _SURVIVORS),
     "survivors_ma": _by_algorithm("MA", "Factor 6: survivors' selection and elitism", _SURVIVORS),
-    # Additional GA-only studies
     "mutation": ("GA", "Extra: GA mutation rate (multiple of 1/genes)", [
         ("0.5x", {"mutation_factor": 0.5}),
         ("1x (default)", {}),

@@ -188,7 +188,6 @@ def test_set_busy_locks_combobox_edit_check_and_entries(gui_app):
     assert gui_app.algo_box.instate(["!disabled"])
     assert gui_app.algo_box.instate(["readonly"])
     assert gui_app.edit_check.instate(["!disabled"])
-    # Backtracking fields restored, GA/MA-only fields stay disabled
     assert gui_app.entries["time_limit"].instate(["!disabled"])
     assert gui_app.entries["max_nodes"].instate(["!disabled"])
     assert gui_app.entries["population_size"].instate(["disabled"])
@@ -196,29 +195,24 @@ def test_set_busy_locks_combobox_edit_check_and_entries(gui_app):
 
 
 def test_consistent_validation_ignores_hidden_and_disabled_fields(gui_app):
-    # Advanced panel is collapsed by default; put invalid value in hidden field
     gui_app.algo_var.set("Backtracking")
     gui_app._update_field_states()
     gui_app.vars["population_size"].set("not-an-int")
     gui_app.vars["repair_rate"].set("999")
 
-    # Both _on_run and _on_compare share _build_ui_config and ignore hidden/disabled fields
     cfg = gui_app._build_ui_config()
     assert cfg.population_size is None
     assert cfg.repair_rate is None
 
-    # Open advanced panel while still on Backtracking: population_size is still disabled
     gui_app._toggle_advanced()
     cfg_bt = gui_app._build_ui_config()
     assert cfg_bt.population_size is None
 
-    # Switch to GA: now population_size IS visible and enabled -> must raise ValueError
     gui_app.algo_var.set("GA")
     gui_app._update_field_states()
     with pytest.raises(ValueError, match="Population size"):
         gui_app._build_ui_config()
 
-    # Fixing population_size succeeds while repair_rate (MA-only, disabled) is still ignored
     gui_app.vars["population_size"].set("40")
     cfg_ga = gui_app._build_ui_config()
     assert cfg_ga.population_size == 40
@@ -226,21 +220,20 @@ def test_consistent_validation_ignores_hidden_and_disabled_fields(gui_app):
 
 
 def test_poll_recovers_cleanly_when_worker_dies_without_result(gui_app):
-    # Simulate a worker thread that terminates without calling _holder.put(...)
     dead_worker = threading.Thread(target=lambda: None, daemon=True)
     dead_worker.start()
     dead_worker.join()
 
     gui_app._set_busy(True)
     gui_app._worker = dead_worker
-    gui_app._holder.take()  # ensure empty
+    gui_app._holder.take()
 
     scheduled = []
     gui_app.after = lambda ms, fn: scheduled.append((ms, fn))
 
     gui_app._poll()
 
-    assert scheduled == []  # did not keep polling forever
+    assert scheduled == []
     assert gui_app._worker is None
     assert gui_app.run_button.instate(["!disabled"])
     assert gui_app.algo_box.instate(["!disabled"])
@@ -307,7 +300,6 @@ def test_comparison_window_prevents_duplicates_and_guards_none_bbox(gui_app, mon
     assert first_win is not None
     assert first_win.winfo_exists()
 
-    # Triggering _finish_comparison again must replace the existing window (no duplicate)
     gui_app._finish_comparison(runs, {})
     second_win = gui_app._comparison_window
     assert second_win is not None
@@ -315,13 +307,11 @@ def test_comparison_window_prevents_duplicates_and_guards_none_bbox(gui_app, mon
     assert not first_win.winfo_exists()
     assert second_win.winfo_exists()
 
-    # Guard canvas.bbox() returning None in _draw_chart()
     monkeypatch.setattr(second_win.chart, "winfo_width", lambda: 660)
     monkeypatch.setattr(second_win.chart, "winfo_height", lambda: 260)
     monkeypatch.setattr(second_win.chart, "bbox", lambda _item: None)
-    second_win._draw_chart()  # must not raise TypeError
+    second_win._draw_chart()
 
-    # Destroying the comparison window clears the tracked reference
     second_win.destroy()
     gui_app.master.update()
     assert gui_app._comparison_window is None

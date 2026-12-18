@@ -103,9 +103,6 @@ def _signature(result):
             result.weighted_error, sorted(result.placement), result.history)
 
 
-# --------------------------------------------------------------------------
-# SolverConfig validation
-# --------------------------------------------------------------------------
 
 def test_new_fields_default_to_original_behaviour():
     config = SolverConfig(time_limit=1)
@@ -158,9 +155,6 @@ def test_run_ga_rejects_names_changed_after_construction(unsolvable):
         solve_ma(unsolvable, config)
 
 
-# --------------------------------------------------------------------------
-# Individual operators
-# --------------------------------------------------------------------------
 
 def test_single_point_crossover_splices_both_parents():
     a, b = [0] * 12, [1] * 12
@@ -189,7 +183,7 @@ def test_uniform_crossover_takes_every_gene_from_a_parent():
     a, b = [0] * 200, [1] * 200
     child = ga._uniform_crossover(a, b, rng)
     assert len(child) == 200
-    assert 60 < sum(child) < 140  # roughly half from each parent
+    assert 60 < sum(child) < 140
     assert a == [0] * 200 and b == [1] * 200
     same = [1, 0, 1, 1, 0]
     assert ga._uniform_crossover(same, same, rng) == same
@@ -229,10 +223,10 @@ def test_swap_mutation_rate_zero_is_a_noop():
 def test_swap_mutation_falls_back_cleanly_on_uniform_individuals(genes):
     rng = random.Random(3)
     child = list(genes)
-    ga._swap_mutate(child, 1.0, rng)  # no swap possible -> bit-flip fallback
+    ga._swap_mutate(child, 1.0, rng)
     assert len(child) == 8 and set(child) <= {0, 1}
     assert child != genes
-    ga._swap_mutate([], 1.0, rng)  # empty gene vector must not crash
+    ga._swap_mutate([], 1.0, rng)
 
 
 def test_swap_mutation_single_gene_individual():
@@ -273,9 +267,8 @@ def test_roulette_weights_follow_one_over_one_plus_error():
 
 
 def test_rank_selection_is_linear_in_rank_and_ignores_error_magnitude():
-    # Errors differ by huge amounts but only the ordering matters.
     errors = [1e6, 0.0, 5.0]
-    order = sorted(range(3), key=errors.__getitem__)  # [1, 2, 0]
+    order = sorted(range(3), key=errors.__getitem__)
     selector = ga._rank_selector(order)
     assert selector._cumulative == [3.0, 5.0, 6.0]
     rng = random.Random(0)
@@ -298,9 +291,6 @@ def test_weighted_selectors_handle_one_and_two_individuals(make):
         assert {a, b} == {0, 1}
 
 
-# --------------------------------------------------------------------------
-# Elitism / survivor selection bookkeeping
-# --------------------------------------------------------------------------
 
 @pytest.mark.parametrize("elite", [0, 1, 2, 5])
 def test_elite_count_controls_offspring_per_generation(unsolvable, elite):
@@ -320,7 +310,7 @@ def test_elite_count_is_clamped_to_population_minus_one(unsolvable):
     pop, gens = 5, 10
     config = _config(population_size=pop, max_generations=gens, elite_count=999)
     result = run_ga(unsolvable, config)
-    assert result.evaluations == pop + gens * 1  # one offspring slot remains
+    assert result.evaluations == pop + gens * 1
     single = run_ga(unsolvable, _config(population_size=1, max_generations=gens,
                                         elite_count=1))
     assert single.evaluations == 1 + gens * 1
@@ -340,9 +330,6 @@ def test_mu_plus_lambda_regenerates_full_population_each_generation(unsolvable):
     assert result.evaluations == pop + gens * pop
 
 
-# --------------------------------------------------------------------------
-# Every option end-to-end on GA and MA, checked by the independent validator
-# --------------------------------------------------------------------------
 
 @pytest.mark.parametrize("algorithm", ["GA", "MA"])
 @pytest.mark.parametrize("option", OPTIONS, ids=_option_id)
@@ -404,9 +391,6 @@ def test_ma_with_repair_rate_zero_matches_ga_for_every_option(mid):
         assert _signature(ga_result) == _signature(ma_result)
 
 
-# --------------------------------------------------------------------------
-# Defaults are bit-for-bit identical to the original implementation
-# --------------------------------------------------------------------------
 
 DEFAULTS_EXPLICIT = dict(
     parent_selection="tournament", crossover_type="two_point",
@@ -421,8 +405,6 @@ def test_explicit_defaults_equal_implicit_defaults(mid, algorithm):
     assert _signature(implicit) == _signature(explicit)
 
 
-# Golden values captured from the implementation before the operator options
-# existed (pop 20, 30 generations, record_history=True).
 GOLDEN_GA = [
     ("unsolvable", 3, NOT_FOUND, 30, 590, 2.0,
      [(0, 0), (0, 2), (1, 1), (1, 3), (3, 2), (4, 4)]),
@@ -460,14 +442,10 @@ def test_default_config_reproduces_pre_change_results_bit_for_bit(
             status, gens, evals, werr, placement), (name, seed)
 
 
-# --------------------------------------------------------------------------
-# GUI plumbing (pure function; no window needed)
-# --------------------------------------------------------------------------
 
 def test_gui_build_config_passes_operator_fields_through():
     interface = pytest.importorskip("akari.gui")
     fields = {key: default for key, _l, default, _h in interface.FIELD_SPECS}
-    # Fields missing entirely -> defaults.
     config = interface.build_config(fields)
     assert (config.parent_selection, config.crossover_type, config.mutation_type,
             config.survivor_selection, config.elite_count) == (
@@ -543,7 +521,6 @@ def test_gui_collapsed_panel_uses_defaults_and_open_panel_passes_choices(gui_app
     gui_app._update_field_states()
     gui_app.vars["mutation_type"].set("swap")
     gui_app.vars["elite_count"].set("2")
-    # Panel collapsed: hidden fields fall back to the defaults.
     config = gui_app._build_ui_config()
     assert (config.mutation_type, config.elite_count) == ("bit_flip", 1)
     gui_app._toggle_advanced()

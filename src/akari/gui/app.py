@@ -173,9 +173,6 @@ FIELD_SPECS: list[tuple[str, str, str, str]] = [
 
 BASIC_FIELDS = ("time_limit", "seed")
 
-# GA / MA operator options shown in the collapsible panel:
-# (key, label, default, allowed values). Names mirror SolverConfig; an empty
-# ``allowed`` tuple marks the integer spinbox (elite count).
 OPERATOR_SPECS: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("parent_selection", "Parent selection", "tournament", PARENT_SELECTIONS),
     ("crossover_type", "Crossover", "two_point", CROSSOVER_TYPES),
@@ -301,7 +298,6 @@ def _create_bulb_icon(master: tk.Misc, size: int = 32) -> tk.PhotoImage:
         row_pixels: list[str] = []
         run_start: Optional[int] = None
         for x in range(size):
-            # Signed distance to rounded square icon container
             dx = max(abs(x - half) - inner_half, 0.0)
             dy = max(abs(y - half) - inner_half, 0.0)
             dist_sq = math.hypot(dx, dy) - corner_r
@@ -316,13 +312,11 @@ def _create_bulb_icon(master: tk.Misc, size: int = 32) -> tk.PhotoImage:
             if dist_sq > -1.35:
                 color = _blend_rgb(navy, indigo, 0.72)
 
-            # Soft warm radial glow behind the bulb
             d_bulb = math.hypot(x - cx, y - cy)
             if d_bulb < size * 0.42:
                 glow_t = max(0.0, 1.0 - d_bulb / (size * 0.42))
                 color = _blend_rgb(color, glow, 0.38 * (glow_t ** 1.6))
 
-            # Bulb globe with subtle shading and rim
             if d_bulb <= bulb_r + 0.8:
                 grad = min(1.0, max(0.0, ((x - (cx - bulb_r)) + (y - (cy - bulb_r))) / (4.0 * bulb_r)))
                 body = _blend_rgb(bulb_hi, bulb_lo, grad)
@@ -335,13 +329,11 @@ def _create_bulb_icon(master: tk.Misc, size: int = 32) -> tk.PhotoImage:
                     edge_a = max(0.0, 1.0 - (d_bulb - bulb_r) / 0.8)
                     color = _blend_rgb(color, body, edge_a)
 
-                # Specular highlight on upper-left of globe
                 d_shine = math.hypot((x - (cx - bulb_r * 0.34)) / 1.0, (y - (cy - bulb_r * 0.36)) / 0.85)
                 if d_shine < bulb_r * 0.34:
                     shine_a = (1.0 - d_shine / (bulb_r * 0.34)) ** 1.3
                     color = _blend_rgb(color, shine, 0.88 * shine_a)
 
-            # Bulb neck & metallic screw base
             rel_x = abs(x - cx)
             if size * 0.59 <= y <= size * 0.65 and rel_x <= size * 0.13:
                 color = _blend_rgb(bulb_lo, bulb_rim, 0.35)
@@ -919,8 +911,6 @@ class AkariApp(ttk.Frame):
             self.vars[key] = var
             self.entries[key] = entry
 
-        # Operator options: compact 2-column sub-grid inside the collapsible
-        # panel so expanding it keeps the sidebar height manageable.
         ops_frame = ttk.Frame(self.advanced_frame, style="Inner.TFrame")
         ops_frame.grid(
             row=advanced_row, column=0, columnspan=3, sticky="ew", pady=(6, 0),
@@ -1294,7 +1284,6 @@ class AkariApp(ttk.Frame):
         item = self._holder.take()
         if item is None:
             if self._worker is not None and not self._worker.is_alive():
-                # Re-check once in case the worker delivered right before exit.
                 item = self._holder.take()
             if item is None:
                 if self._worker is None or not self._worker.is_alive():

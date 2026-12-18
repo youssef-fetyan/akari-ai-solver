@@ -36,7 +36,6 @@ VALID_STATUSES = frozenset({
     SOLVED, PROVEN_UNSOLVABLE, TIMEOUT, NOT_FOUND
 })
 
-# Operator names accepted by the GA / MA (first entry = the default).
 PARENT_SELECTIONS = ("tournament", "roulette", "rank")
 CROSSOVER_TYPES = ("two_point", "single_point", "uniform")
 MUTATION_TYPES = ("bit_flip", "swap")
@@ -68,8 +67,6 @@ class SolverConfig:
 
     max_nodes: Optional[int] = None
 
-    # GA / MA operator options. The defaults reproduce the original behaviour
-    # exactly (same PRNG stream), so existing code never needs to set them.
     parent_selection: str = "tournament"
     crossover_type: str = "two_point"
     mutation_type: str = "bit_flip"

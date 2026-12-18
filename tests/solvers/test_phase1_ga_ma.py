@@ -129,22 +129,18 @@ def test_board_add_and_remove_are_idempotent_and_preserve_counts():
     cell_b = (0, 1)
     board = _Board(puzzle, {cell_a})
 
-    # Removing an absent cell is a no-op
     before = (set(board.bulbs), board.unlit, board.conflicts, board.deviation)
     board.remove(cell_b)
     assert (set(board.bulbs), board.unlit, board.conflicts, board.deviation) == before
 
-    # Adding an already-present cell is a no-op
     board.add(cell_a)
     assert (set(board.bulbs), board.unlit, board.conflicts, board.deviation) == before
 
-    # trial_total with duplicate add or absent remove must leave board intact
     board.trial_total(add=cell_a)
     board.trial_total(remove=cell_b)
     board.trial_total(remove=cell_b, add=cell_a)
     assert (set(board.bulbs), board.unlit, board.conflicts, board.deviation) == before
 
-    # Counters still exactly match engine.evaluate
     e = evaluate(puzzle, set(board.bulbs))
     assert (board.unlit, board.conflicts, board.deviation) == (
         e.unlit, e.conflicts, e.deviation
@@ -154,12 +150,10 @@ def test_board_add_and_remove_are_idempotent_and_preserve_counts():
 def test_pick_best_respects_float_epsilon_tolerance():
     """Floating-point rounding noise smaller than _EPS must not trigger false improvements."""
     rng = random.Random(0)
-    # 0.1 + 0.2 == 0.30000000000000004 in IEEE 754
     current = 0.1 + 0.2
     scored = [(0.3, (0, 0))]
     assert _pick_best(scored, current, rng) is None
 
-    # Genuine improvement beyond _EPS is still picked
     assert _pick_best([(0.299, (0, 1)), (0.3, (0, 0))], current, rng) == (0, 1)
 
 
@@ -190,7 +184,6 @@ def test_ga_select_parent_pair_avoids_self_crossover():
         idx_a, idx_b = ga._select_parent_pair(errors, 3, rng)
         assert idx_a != idx_b
         assert 0 <= idx_a < len(errors) and 0 <= idx_b < len(errors)
-    # Size 1 falls back gracefully to (0, 0)
     assert ga._select_parent_pair([5.0], 3, rng) == (0, 0)
 
 
@@ -210,7 +203,7 @@ def test_ga_stagnation_restart_preserves_monotonic_history_and_eval_count():
     """Running past STAGNATION_RESTART_MIN keeps history non-increasing and eval count exact."""
     puzzle = parse_puzzle(UNSOLVABLE_TEXT)
     pop = 12
-    gens = 65  # exceeds STAGNATION_RESTART_MIN (45) so at least one restart fires
+    gens = 65
     result = solve_ga(
         puzzle,
         SolverConfig(

@@ -453,10 +453,6 @@ class _BacktrackingSolver:
                 return breakdown
             return None
 
-        # Stack frames: [branch_cell, stage, trail_mark]
-        #   stage 0 -> try place_bulb=True
-        #   stage 1 -> undo True branch (+1 backtrack), then try place_bulb=False
-        #   stage 2 -> undo False branch (+1 backtrack), then pop frame
         stack: list[list[int]] = [[self._select_branch_cell(), 0, -1]]
 
         while stack:
